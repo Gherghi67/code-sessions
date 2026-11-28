@@ -140,8 +140,8 @@ what creates them and fold it into the gate: `-- sh -c 'npm ci && npm test'`.
    `feature_state_reason` verbatim, and go on.
 2. **PR state.** Read `pr_state`:
    - `none` — proceed with the local path.
-   - `MERGED` — the PR path (step 4). `pr_remote`, `pr_merge_commit` and
-     `pr_base_ref` are the inputs.
+   - `MERGED` — the PR path (step 4). Use `pr_remote`, `pr_fetch_url`,
+     `pr_merge_commit` and `pr_base_ref` from `prepare`.
    - `OPEN` — report `pr_url`. A local integrate now would land work whose
      PR is still open; ask the user (AskUserQuestion on Claude Code: integrate locally anyway /
      stop) and proceed only on an explicit yes.
@@ -157,9 +157,12 @@ what creates them and fold it into the gate: `-- sh -c 'npm ci && npm test'`.
    message names the next command. The skill never runs `git merge` against
    a cs worktree and never runs gates in a live tree. Two outcomes:
    `integrated <task> <sha> -> <result>` or `already-integrated <task> <sha>`.
-4. **PR path.** Run `git fetch -- "$pr_remote"`. Confirm `base_branch` equals
-   `pr_base_ref`; if not, stop and say which branch to check out. Then
-   `cs <base> -integrate-feature <task> <pr_merge_commit> --from-remote --remote <pr_remote> -- <gate command words>`.
+4. **PR path.** Confirm `base_branch` equals `pr_base_ref`. If they differ,
+   stop and say which branch to check out. Then run
+   `cs <base> -integrate-feature <task> <pr_merge_commit> --from-remote --remote <pr_remote> --pr-base <pr_base_ref> --pr-fetch-url <pr_fetch_url> -- <gate command words>`.
+   Pass the captured values as individual arguments. The command checks the
+   branch and fetch URL, fetches the exact PR base, and verifies that the
+   merge commit is an ancestor of the fetched tip.
    Without `--gate` the gate words are `-- true` and nothing below about
    `--ci-green` applies. With it, add `--ci-green` after `--from-remote` only when `prepare` reported
    `pr_checks: success`; with `failure`, `pending`, `none` (no checks ran,

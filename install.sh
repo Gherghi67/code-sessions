@@ -2121,7 +2121,7 @@ CS_KNOWN_SHA256=(
 # runs it, so a payload file that does not
 # match is not the file that was released.
 CS_PAYLOAD_SHA256=(
-    "c1cbff59952bc5ece7f4cc28eaa0cb62ec159fdaeb93654f6319abba0ab76d22  bin/cs"
+    "c74537cb5d45e1dae9c72d3eee23c883eedaaa9b1360053fd4c01ca8893e1975  bin/cs"
     "daa73d86fbf428a84f5ef4c1f8fa355d6295c056dbc690eb2e433a8ff03f8437  bin/cs-secrets"
     "0ce7c3503334f7c65682ee8717c8c71e07fda2651bc3430e19fb42ad8fec3edd  bin/cs-codex-thread"
     "92fbf3b94c270ac607ea8796e826b95d7a062b25cbced9bf1004ff9516224775  bin/cs-statusline"
@@ -2148,7 +2148,7 @@ CS_PAYLOAD_SHA256=(
     "804d2c54095b2c4a475b8ea606f1286cd88191e183f9cf488997bb0592ad7214  skills/prose-hygiene/SKILL.md"
     "3b1de268dea9201b7d49b586b0da2c551ed3fcb1906c16e88d65759b1cbfa932  skills/rotate/SKILL.md"
     "60d31e44f63ef96e367eb75ae2e367f267fd42480752d645231f803181732bc9  skills/switch/SKILL.md"
-    "b281d72bd17d3ded1943bcd742a418f3b00c3fcd636afc077986934126566c9e  skills/finish/SKILL.md"
+    "0c41bf547a6d437f07f4cf059215a6af9c8aa580122205612ad8bc55da12929c  skills/finish/SKILL.md"
     "3b3d3cf069960d15cb81213c430e43482fc372c813470598d5371f03e2f5f5fa  skills/feature/SKILL.md"
     "7b7b64eee722dd9efdf43c3397ce8c13c0fbdb9c328811aa70b145a14e0ee877  skills/write-as-me/SKILL.md"
     "96a5cdb7d563d4360dd58f7ad91ce55dbbe5cde28d141d5e2aeb13ae9483b4ad  skills/checkpoint/SKILL.md"

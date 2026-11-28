@@ -8310,6 +8310,66 @@ test_integrate_from_remote_uses_the_selected_remote_branch() {
     assert_eq "$merge_commit" "$(git -C "$base_dir" rev-parse HEAD)" "lands the reviewed merge" || return 1
 }
 
+test_integrate_pr_fetches_the_exact_base_outside_the_remote_refspec() {
+    integrate_remote_fixture myproj fix-auth > /dev/null
+    local base="$CS_SESSIONS_ROOT/myproj" branch M old output status=0
+    branch=$(git -C "$base" symbolic-ref --short HEAD)
+    old=$(git -C "$base" rev-parse "refs/remotes/origin/$branch")
+    M=$(land_pr_on_origin "$base" fix-auth)
+    git -C "$base" config remote.origin.fetch '+refs/heads/cs/*:refs/remotes/origin/cs/*'
+
+    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote --pr-base "$branch" -- true 2>&1) || status=$?
+    assert_eq "0" "$status" "lands the PR merge outside the fetch refspec: $output" || return 1
+    assert_eq "$M" "$(git -C "$base" rev-parse HEAD)" "lands the freshly fetched merge" || return 1
+    assert_eq "$old" "$(git -C "$base" rev-parse "refs/remotes/origin/$branch")" "leaves the tracking ref untouched" || return 1
+}
+
+test_integrate_pr_refuses_landing_from_a_stale_tracking_ref() {
+    integrate_remote_fixture myproj fix-auth > /dev/null
+    local base="$CS_SESSIONS_ROOT/myproj" branch M old output status=0
+    branch=$(git -C "$base" symbolic-ref --short HEAD)
+    old=$(git -C "$base" rev-parse HEAD)
+    M=$(land_pr_on_origin "$base" fix-auth)
+    git -C "$base" fetch -q origin
+    git --git-dir="$TEST_TMPDIR/origin.git" update-ref "refs/heads/$branch" "$old" "$M"
+    git -C "$base" config remote.origin.fetch '+refs/heads/cs/*:refs/remotes/origin/cs/*'
+
+    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote --pr-base "$branch" -- true 2>&1) || status=$?
+    assert_eq "1" "$status" "refuses a merge no longer on the remote base: $output" || return 1
+    assert_output_contains "$output" "not reachable from origin/$branch" "checks the fetched branch" || return 1
+    assert_eq "$old" "$(git -C "$base" rev-parse HEAD)" "the local base did not move" || return 1
+}
+
+test_integrate_pr_refuses_a_different_branch_at_the_same_commit() {
+    integrate_remote_fixture myproj fix-auth > /dev/null
+    local base="$CS_SESSIONS_ROOT/myproj" branch M old output status=0
+    branch=$(git -C "$base" symbolic-ref --short HEAD)
+    old=$(git -C "$base" rev-parse HEAD)
+    M=$(land_pr_on_origin "$base" fix-auth)
+    git -C "$base" fetch -q origin
+    git -C "$base" branch other
+    git -C "$base" push -q origin "$M:refs/heads/other"
+
+    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote --pr-base "$branch" -- \
+        git -C "$base" switch -q other 2>&1) || status=$?
+    assert_eq "1" "$status" "refuses when the gate switches the base branch: $output" || return 1
+    assert_output_contains "$output" "Base branch changed" "identifies the branch change" || return 1
+    assert_eq "$old" "$(git -C "$base" rev-parse refs/heads/other)" "the other branch did not get the PR" || return 1
+}
+
+test_integrate_pr_refuses_a_changed_fetch_url() {
+    integrate_remote_fixture myproj fix-auth > /dev/null
+    local base="$CS_SESSIONS_ROOT/myproj" branch M output status=0
+    branch=$(git -C "$base" symbolic-ref --short HEAD)
+    M=$(land_pr_on_origin "$base" fix-auth)
+    git -C "$base" fetch -q origin
+
+    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote --pr-base "$branch" \
+        --pr-fetch-url "$TEST_TMPDIR/another.git" -- true 2>&1) || status=$?
+    assert_eq "1" "$status" "refuses to fetch from a different source: $output" || return 1
+    assert_output_contains "$output" "Fetch URL for origin changed" "names the unbound remote" || return 1
+}
+
 test_integrate_from_remote_after_a_local_integrate_still_lands() {
     # grok's inoperability case: base has a commit origin lacks, so a
     # whole-branch --ff-only would refuse forever. Merging the PR's landing
@@ -8418,6 +8478,10 @@ test_integrate_from_remote_squash_leaves_feature_tip_unintegrated() {
 
 run_test test_integrate_from_remote_fast_forwards_onto_the_pr_merge_commit
 run_test test_integrate_from_remote_uses_the_selected_remote_branch
+run_test test_integrate_pr_fetches_the_exact_base_outside_the_remote_refspec
+run_test test_integrate_pr_refuses_landing_from_a_stale_tracking_ref
+run_test test_integrate_pr_refuses_a_different_branch_at_the_same_commit
+run_test test_integrate_pr_refuses_a_changed_fetch_url
 run_test test_integrate_from_remote_after_a_local_integrate_still_lands
 run_test test_integrate_from_remote_skips_the_gate_with_ci_green_when_base_is_an_ancestor
 run_test test_integrate_from_remote_runs_the_gate_without_ci_green
