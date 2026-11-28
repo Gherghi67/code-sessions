@@ -458,7 +458,7 @@ cmd_report() {  # base task sha
     n_after=$(git -C "$wt" rev-list --count "$sha..HEAD" 2>/dev/null || echo 0)
     echo "not_integrated: $n_after"
     dirt_lines "$wt"
-    pr_lookup "$session_dir" "$wt" "$head_branch"
+    pr_lookup "$session_dir" "$wt" "cs/$task"
     # What the retire entry will do with this worktree. It removes the
     # worktree and branch and never merges, so a tip the base does not have
     # is another /finish first. A branch that is not an ancestor (a squash or
