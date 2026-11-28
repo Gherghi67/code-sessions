@@ -21,6 +21,7 @@ import selectors
 import shlex
 import shutil
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -1465,12 +1466,11 @@ def matched_tools(tools):
             yield indices[0], matches[0]
 
 
-def open_antigravity_transcript(home, conversation_id):
-    """Open an Antigravity conversation's full JSONL transcript without following symlinks."""
+def antigravity_native_file(home, conversation_id, path, *, errors="strict"):
+    """Read a regular file from one Antigravity conversation without following links."""
     if not isinstance(conversation_id, str) or not THREAD_ID.fullmatch(conversation_id):
         raise BootstrapError("Antigravity conversation ID must be an exact UUID")
-    parts = (".gemini", "antigravity-cli", "brain", conversation_id,
-             ".system_generated", "logs", "transcript_full.jsonl")
+    parts = (".gemini", "antigravity-cli", "brain", conversation_id, *path)
     try:
         directory = os.open(Path(home), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError as exc:
@@ -1496,7 +1496,42 @@ def open_antigravity_transcript(home, conversation_id):
     except BaseException:
         os.close(fd)
         raise
-    return os.fdopen(fd, "r", encoding="utf-8", errors="replace")
+    return os.fdopen(fd, "r", encoding="utf-8", errors=errors)
+
+
+def open_antigravity_transcript(home, conversation_id):
+    return antigravity_native_file(home, conversation_id,
+                                   (".system_generated", "logs", "transcript_full.jsonl"), errors="replace")
+
+
+def antigravity_message_rows_valid(messages):
+    return isinstance(messages, list) and all(
+        isinstance(row, list) and len(row) == 2 and row[0] in ("user", "assistant")
+        and isinstance(row[1], str) and row[1] and not row[1].isspace() for row in messages
+    )
+
+
+def antigravity_native_prefix(home, conversation_id):
+    try:
+        prefix = antigravity_native_file(home, conversation_id, ("cs-carried.json",))
+    except BootstrapError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            # Ordinary conversations have no imported prefix.
+            return []
+        raise BootstrapError("could not read Antigravity carry prefix") from exc
+    try:
+        with prefix as handle:
+            data = json.load(handle)
+    except OSError as exc:
+        raise BootstrapError("could not read Antigravity carry prefix") from exc
+    except (ValueError, RecursionError) as exc:
+        raise BootstrapError("invalid Antigravity carry prefix") from exc
+    if not isinstance(data, dict) or data.get("id") != conversation_id:
+        raise BootstrapError("invalid Antigravity carry prefix")
+    messages = data.get("messages")
+    if not messages or not antigravity_message_rows_valid(messages):
+        raise BootstrapError("invalid Antigravity carry prefix")
+    return messages
 
 
 def antigravity_user_text(content):
@@ -1548,6 +1583,10 @@ def antigravity_carried_messages(parts):
 
 def read_antigravity(home, conversation_id, limit):
     history = History()
+    prefix = antigravity_native_prefix(home, conversation_id)
+    for role, text in prefix:
+        history.add(role, text, new_message=True)
+    first_native_boundary = bool(prefix)
     pending_calls = []
     pending_user = None
     carry_parts = []
@@ -1556,17 +1595,26 @@ def read_antigravity(home, conversation_id, limit):
     def finish_input():
         # The hook's system steps follow USER_INPUT in the native transcript,
         # but the carried conversation happened before that user message.
-        nonlocal pending_user
+        nonlocal pending_user, first_native_boundary
         carried = False
         for role, message in antigravity_carried_messages(carry_parts):
             history.add(role, message, carry_stamp, new_message=True)
             carried = True
         carry_parts.clear()
         if pending_user is not None:
-            history.add("user", *pending_user, new_message=carried)
+            history.add("user", *pending_user, new_message=carried or first_native_boundary)
             pending_user = None
+            first_native_boundary = False
 
-    with open_antigravity_transcript(home, conversation_id) as handle:
+    try:
+        transcript = open_antigravity_transcript(home, conversation_id)
+    except BootstrapError as exc:
+        # agy starts logging at the first new turn. The imported prefix is
+        # already a complete history if the user has only viewed it.
+        if prefix and isinstance(exc.__cause__, FileNotFoundError):
+            return history.export()
+        raise
+    with transcript as handle:
         for line in handle:
             try:
                 record = json.loads(line)
@@ -1704,7 +1752,7 @@ def antigravity_carry_chunks(messages, note, chunk_bytes=AGY_STEP_CHUNK_BYTES):
 
 
 def export_antigravity(args):
-    """Write a Claude or Codex conversation as injectSteps JSON for Antigravity's first PreInvocation."""
+    """Stage role/text rows for native replay and injectSteps for fallback."""
     if args.history_from_claude is not None:
         source_engine = "claude"
         source_id = args.history_source or Path(args.history_from_claude).stem
@@ -1720,6 +1768,7 @@ def export_antigravity(args):
             "source": "{}:{}".format(source_engine, source_id),
             "messages": len(messages),
             "characters": sum(len(m["text"]) for m in messages),
+            "native_messages": [[m["role"], m["text"]] for m in messages],
             "steps": steps,
         }
         write_private(
@@ -1727,6 +1776,194 @@ def export_antigravity(args):
             LONE_SURROGATE.sub("\ufffd", json.dumps(payload, ensure_ascii=False, separators=(",", ":"))) + "\n",
         )
     return history_stats(messages)
+
+
+# Schema and protobuf fields measured on agy 1.5.19. An imported trajectory
+# only needs its identity, workspace, project and completed text steps. Leave
+# generation, executor and permission state to the receiving CLI.
+AGY_TRAJECTORY_SCHEMA = """
+PRAGMA user_version = 1;
+CREATE TABLE trajectory_meta (trajectory_id TEXT PRIMARY KEY, cascade_id TEXT,
+                               trajectory_type INTEGER, source INTEGER);
+CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0,
+                    status INTEGER NOT NULL DEFAULT 0, has_subtrajectory NUMERIC NOT NULL DEFAULT false,
+                    metadata BLOB, error_details BLOB, permissions BLOB, task_details BLOB,
+                    render_info BLOB, step_payload BLOB, step_format INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE executor_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+CREATE TABLE parent_references (idx INTEGER PRIMARY KEY, data BLOB);
+CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY DEFAULT 'main', data BLOB);
+CREATE TABLE battle_mode_infos (idx INTEGER PRIMARY KEY, data BLOB);
+"""
+AGY_USER_INPUT = 14
+AGY_PLANNER_RESPONSE = 15
+AGY_STEP_DONE = 3
+AGY_DEFAULT_PROJECT = "default-cli-project"
+AGY_DEFAULT_PROJECT_MAX_BYTES = 64 * 1024
+
+
+def agy_varint(value):
+    buffer = bytearray()
+    while value >= 128:
+        buffer.append((value & 127) | 128)
+        value >>= 7
+    buffer.append(value)
+    return bytes(buffer)
+
+
+def agy_proto(*fields):
+    buffer = bytearray()
+    for number, value in fields:
+        if isinstance(value, int):
+            buffer.extend(agy_varint(number << 3))
+            buffer.extend(agy_varint(value))
+        else:
+            if isinstance(value, str):
+                value = value.encode("utf-8")
+            buffer.extend(agy_varint((number << 3) | 2))
+            buffer.extend(agy_varint(len(value)))
+            buffer.extend(value)
+    return bytes(buffer)
+
+
+def write_agy_trajectory(db, conversation_id, workspace, messages):
+    db.executescript(AGY_TRAJECTORY_SCHEMA)
+    trajectory = str(uuid.uuid4())
+    timestamp = agy_proto((1, int(time.time())))
+    workspace_uri = workspace.as_uri()
+    db.execute("INSERT INTO trajectory_meta VALUES (?, ?, 4, 17)", (trajectory, conversation_id))
+    metadata = agy_proto((1, agy_proto((1, workspace_uri), (3, ""))), (2, timestamp),
+                         (3, str(uuid.uuid4())), (6, conversation_id),
+                         (7, workspace_uri), (18, AGY_DEFAULT_PROJECT), (25, 2))
+    db.execute("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", (metadata,))
+    turn = str(uuid.uuid4())
+    for index, (role, text) in enumerate(messages):
+        if role == "user":
+            turn = str(uuid.uuid4())
+            kind, source, field = AGY_USER_INPUT, 4, 19
+            content = agy_proto((2, text), (3, agy_proto((1, text))))
+        else:
+            kind, source, field = AGY_PLANNER_RESPONSE, 2, 20
+            content = agy_proto((1, text), (8, text), (12, 2))
+        location = agy_proto((1, trajectory), (2, index), (4, conversation_id))
+        metadata = agy_proto((1, timestamp), (3, source), (12, turn),
+                             (20, location), (35, uuid.uuid4().hex))
+        payload = agy_proto((1, kind), (4, AGY_STEP_DONE), (5, metadata), (field, content))
+        db.execute("INSERT INTO steps (idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, ?, ?)",
+                   (index, kind, AGY_STEP_DONE, metadata, payload))
+
+
+@contextlib.contextmanager
+def agy_private_directory(path, *, parent=None, create=False):
+    if create:
+        try:
+            os.mkdir(path, 0o700, dir_fd=parent)
+        except FileExistsError:
+            pass
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise BootstrapError("Antigravity storage directory has unsafe permissions")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def agy_publish_file(directory, name, source):
+    # Link a complete private file into the destination. An existing entry
+    # (including a dangling symlink) always wins.
+    scratch = ".cs-carry-" + uuid.uuid4().hex
+    fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            shutil.copyfileobj(source, handle)
+        os.link(scratch, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+    finally:
+        os.unlink(scratch, dir_fd=directory)
+
+
+def agy_default_project_available(shared_home):
+    project = Path(shared_home) / ".gemini/config/projects" / (AGY_DEFAULT_PROJECT + ".json")
+    try:
+        with os.fdopen(os.open(project, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > AGY_DEFAULT_PROJECT_MAX_BYTES:
+                return False
+            data = handle.read(AGY_DEFAULT_PROJECT_MAX_BYTES + 1)
+        if len(data) > AGY_DEFAULT_PROJECT_MAX_BYTES:
+            return False
+        metadata = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(metadata, dict) and metadata.get("id") == AGY_DEFAULT_PROJECT
+
+
+def seed_antigravity(args):
+    path = Path(args.seed_antigravity)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if info.st_uid != os.getuid() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise BootstrapError("Antigravity carry payload is unavailable")
+        try:
+            data = json.load(handle)
+            messages = data["native_messages"]
+            count = data["messages"]
+        except (KeyError, TypeError, ValueError, RecursionError) as exc:
+            raise BootstrapError("Antigravity carry payload could not be converted") from exc
+    if (not antigravity_message_rows_valid(messages) or not messages
+            or type(count) is not int or len(messages) != count):
+        raise BootstrapError("Antigravity carry payload could not be converted")
+
+    # cs starts agy in its default CLI project. If it hasn't initialized that
+    # project yet, keep the hook carry available on this launch.
+    if not agy_default_project_available(args.shared_home):
+        raise BootstrapError("Antigravity's default CLI project is unavailable")
+
+    conversation_id = args.session_id
+    workspace = Path(args.cwd).resolve(strict=True)
+    # The preview directory is created privately by cs, inside the vault for
+    # encrypted sessions. This also supports Python releases without serialize().
+    with tempfile.TemporaryDirectory(dir=path.parent) as scratch, contextlib.ExitStack() as stack:
+        database = Path(scratch) / "history.db"
+        with contextlib.closing(sqlite3.connect(database)) as db, db:
+            write_agy_trajectory(db, conversation_id, workspace, messages)
+
+        # agy's own JSONL starts at the first typed turn. Keep its imported
+        # prefix with this conversation so it can be carried out again.
+        prefix = json.dumps({"id": conversation_id, "messages": messages}, ensure_ascii=False).encode("utf-8")
+        native_home = Path(args.antigravity_home)
+        if args.antigravity_vault_id:
+            # The vault parent can inherit the mount's umask. Pin its
+            # identity here and require a private native home below it.
+            vault = os.open(native_home.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, vault)
+            info = os.fstat(vault)
+            if (info.st_uid != os.getuid()
+                    or args.antigravity_vault_id != "{}-{}".format(info.st_dev, info.st_ino)):
+                raise BootstrapError("Antigravity carry vault changed before publication")
+            directory = stack.enter_context(agy_private_directory(native_home.name, parent=vault))
+        else:
+            directory = stack.enter_context(agy_private_directory(native_home))
+        directory = stack.enter_context(agy_private_directory(".gemini", parent=directory))
+        directory = stack.enter_context(agy_private_directory("antigravity-cli", parent=directory, create=True))
+        conversations = stack.enter_context(agy_private_directory("conversations", parent=directory, create=True))
+        brain = stack.enter_context(agy_private_directory("brain", parent=directory, create=True))
+        os.mkdir(conversation_id, 0o700, dir_fd=brain)
+        try:
+            with agy_private_directory(conversation_id, parent=brain) as imported:
+                agy_publish_file(imported, "cs-carried.json", io.BytesIO(prefix))
+                try:
+                    with database.open("rb") as source:
+                        agy_publish_file(conversations, conversation_id + ".db", source)
+                except BaseException:
+                    os.unlink("cs-carried.json", dir_fd=imported)
+                    raise
+        except BaseException:
+            os.rmdir(conversation_id, dir_fd=brain)
+            raise
+    return conversation_id
 
 
 def read_antigravity_stats(args):
@@ -2552,11 +2789,14 @@ def main():
     parser.add_argument("--vault-check", action="store_true",
                         help="print, as JSON, the sandbox settings and untrusted hooks of the vault home in CODEX_HOME")
     parser.add_argument("--shared-home")
+    parser.add_argument("--antigravity-vault-id")
     parser.add_argument("--home")
     parser.add_argument("--export-claude", action="store_true",
                         help="write --thread-id or --from-antigravity history to --out as a Claude transcript")
     parser.add_argument("--export-antigravity", action="store_true",
-                        help="write --thread-id or --history-from-claude history to --out as Antigravity injectSteps JSON")
+                        help="write --thread-id or --history-from-claude history to --out for Antigravity carry")
+    parser.add_argument("--seed-antigravity", metavar="CARRY_JSON",
+                        help="write a new agy 1.5.19 conversation from a prepared carry")
     parser.add_argument("--from-antigravity", metavar="CONVERSATION_ID",
                         help="the Antigravity conversation ID to export to Claude")
     parser.add_argument("--read-claude", metavar="TRANSCRIPT",
@@ -2603,6 +2843,10 @@ def main():
             parser.error("--export-antigravity needs exactly one of --thread-id or --history-from-claude")
         if args.out is None:
             parser.error("--export-antigravity needs --out")
+    elif args.seed_antigravity is not None:
+        if not (args.cwd and args.shared_home and args.antigravity_home
+                and THREAD_ID.fullmatch(args.session_id or "")):
+            parser.error("--seed-antigravity needs --cwd, --shared-home, --antigravity-home and --session-id (UUID)")
     elif args.read_claude is not None:
         if args.thread_id is not None or args.latest_turn or args.project_config:
             parser.error("--read-claude reads no thread")
@@ -2660,6 +2904,8 @@ def main():
             printed = export_claude(args)
         elif args.export_antigravity:
             printed = export_antigravity(args)
+        elif args.seed_antigravity is not None:
+            printed = seed_antigravity(args)
         elif args.read_claude is not None:
             printed = read_claude_stats(args)
         elif args.read_antigravity is not None:
@@ -2684,7 +2930,7 @@ def main():
     except KeyboardInterrupt:
         print("cs-codex-thread: interrupted", file=sys.stderr)
         return 130
-    except (BootstrapError, OSError, UnicodeError) as exc:
+    except (BootstrapError, OSError, UnicodeError, sqlite3.Error) as exc:
         # File and process errors may contain paths or server text; keep them private.
         message = str(exc) if isinstance(exc, BootstrapError) else (
             "could not read the thread's turns" if args.latest_turn
@@ -2697,6 +2943,7 @@ def main():
             else "could not write the queue file" if args.queue_file is not None
             else "could not write the Claude transcript" if args.export_claude
             else "could not write the Antigravity carry-over" if args.export_antigravity
+            else "could not prepare native Antigravity history" if args.seed_antigravity is not None
             else "could not read the Claude transcript" if args.read_claude is not None
             else "could not read bootstrap inputs")
         print("cs-codex-thread: " + message, file=sys.stderr)

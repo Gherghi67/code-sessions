@@ -143,16 +143,18 @@ other two engines. `cs-codex-thread` converts across all six directed pairs:
 `--export-claude` writes a Codex thread or Antigravity conversation as a Claude
 transcript, `--history-from-claude` and `--history-from-antigravity` start a
 new Codex thread carrying the source conversation, and `--export-antigravity`
-writes a Claude or Codex conversation as chunked `PreInvocation` `injectSteps`
-JSON for Antigravity. A converted Claude transcript waits for the answer in
-Claude Code's projects dir under a dot name without `.jsonl`, never in the
+stages a Claude or Codex conversation for Antigravity. A converted Claude
+transcript waits for the answer in Claude Code's projects dir under a dot
+name without `.jsonl`, never in the
 agent-writable `.cs/local`, and `y` renames it to the conversation's name; a
 staged name that is no longer a plain file is refused. An Antigravity carry-over
-waits in the private run cache (or inside `.cs/private` pinned by a SHA-256
-digest in the run cache for encrypted sessions) and is injected once on the
-first typed prompt. Each target records the `rotated` event with reason
-`transplant` and a `carried_from` field, `<engine>:<native id>`, even when the
-target engine had no conversation before.
+waits in the private run cache or inside `.cs/private` for encrypted sessions.
+With agy 1.5.19 and compatible storage, the imported messages are visible when
+the conversation opens. Otherwise the `PreInvocation` hook injects chunked
+steps once on the first typed prompt. Encrypted fallback pins the staged
+payload with a SHA-256 digest in the run cache. Each target records the
+`rotated` event with reason `transplant` and a `carried_from` field,
+`<engine>:<native id>`, even when the target engine had no conversation before.
 
 Engine selection retains this order: an explicit `--engine`, then the saved
 session preference, then `CS_DEFAULT_ENGINE`, then a sole installed Codex adapter, otherwise Claude. The selected engine
