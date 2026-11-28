@@ -3939,6 +3939,45 @@ class AntigravityCarryTests(unittest.TestCase):
                 self.assertEqual(note.count(']'), 1)
                 self.assertIn('Please summarize the notes.', text)
 
+    def test_export_antigravity_refuses_invalid_prefix_even_with_later_turns(self):
+        transcript = self.write_agy_transcript(self.AGY_ID, [
+            {'type': 'USER_INPUT', 'source': 'USER_EXPLICIT', 'content': 'Follow-up'},
+            {'type': 'PLANNER_RESPONSE', 'source': 'MODEL', 'content': 'Later reply'},
+        ])
+        prefix = transcript.parents[2] / 'cs-carried.json'
+        out = self.root / 'roundtrip.jsonl'
+        command = ('--export-claude', '--from-antigravity', self.AGY_ID,
+                   '--antigravity-home', str(self.home), '--session-id', self.CLAUDE_ID,
+                   '--cwd', str(self.cwd), '--out', str(out))
+        ordinary = self.run_helper(*command)
+        self.assertEqual(ordinary.returncode, 0, ordinary.stderr)
+        self.assertIn('Later reply', out.read_text(encoding='utf-8'))
+        out.unlink()
+
+        cases = (
+            ('malformed JSON', b'{'),
+            ('wrong ID', json.dumps({'id': self.CLAUDE_ID, 'messages': [['user', 'Earlier']]}).encode()),
+            ('bad role', json.dumps({'id': self.AGY_ID, 'messages': [['system', 'Earlier']]}).encode()),
+            ('empty prefix', json.dumps({'id': self.AGY_ID, 'messages': []}).encode()),
+            ('blank text', json.dumps({'id': self.AGY_ID, 'messages': [['user', '  ']]}).encode()),
+            ('invalid UTF-8', json.dumps({'id': self.AGY_ID, 'messages': [['user', 'Earlier']]}).encode()
+             .replace(b'Earlier', b'\xff')),
+        )
+        for case, data in cases:
+            with self.subTest(case=case):
+                prefix.write_bytes(data)
+                invalid = self.run_helper(*command)
+                self.assertEqual(invalid.returncode, 1, invalid.stdout)
+                self.assertIn('Antigravity carry prefix', invalid.stderr)
+                self.assertFalse(out.exists())
+            out.unlink(missing_ok=True)
+        prefix.unlink()
+        prefix.symlink_to(self.root / 'missing')
+        refused = self.run_helper(*command)
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn('Antigravity carry prefix', refused.stderr)
+        self.assertFalse(out.exists())
+
     def test_read_antigravity_refuses_symlinks_hardlinks_and_missing_history(self):
         missing = self.run_helper('--read-antigravity', self.AGY_ID, '--antigravity-home', str(self.home))
         self.assertEqual(missing.returncode, 1)

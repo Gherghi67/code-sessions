@@ -1466,7 +1466,7 @@ def matched_tools(tools):
             yield indices[0], matches[0]
 
 
-def antigravity_native_file(home, conversation_id, path):
+def antigravity_native_file(home, conversation_id, path, *, errors="strict"):
     """Read a regular file from one Antigravity conversation without following links."""
     if not isinstance(conversation_id, str) or not THREAD_ID.fullmatch(conversation_id):
         raise BootstrapError("Antigravity conversation ID must be an exact UUID")
@@ -1496,32 +1496,41 @@ def antigravity_native_file(home, conversation_id, path):
     except BaseException:
         os.close(fd)
         raise
-    return os.fdopen(fd, "r", encoding="utf-8", errors="replace")
+    return os.fdopen(fd, "r", encoding="utf-8", errors=errors)
 
 
 def open_antigravity_transcript(home, conversation_id):
     return antigravity_native_file(home, conversation_id,
-                                   (".system_generated", "logs", "transcript_full.jsonl"))
+                                   (".system_generated", "logs", "transcript_full.jsonl"), errors="replace")
 
 
 def antigravity_message_rows_valid(messages):
     return isinstance(messages, list) and all(
         isinstance(row, list) and len(row) == 2 and row[0] in ("user", "assistant")
-        and isinstance(row[1], str) for row in messages
+        and isinstance(row[1], str) and row[1] and not row[1].isspace() for row in messages
     )
 
 
 def antigravity_native_prefix(home, conversation_id):
     try:
-        with antigravity_native_file(home, conversation_id, ("cs-carried.json",)) as handle:
+        prefix = antigravity_native_file(home, conversation_id, ("cs-carried.json",))
+    except BootstrapError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            # Ordinary conversations have no imported prefix.
+            return []
+        raise BootstrapError("could not read Antigravity carry prefix") from exc
+    try:
+        with prefix as handle:
             data = json.load(handle)
-    except (BootstrapError, ValueError, RecursionError):
-        return []
+    except OSError as exc:
+        raise BootstrapError("could not read Antigravity carry prefix") from exc
+    except (ValueError, RecursionError) as exc:
+        raise BootstrapError("invalid Antigravity carry prefix") from exc
     if not isinstance(data, dict) or data.get("id") != conversation_id:
-        return []
+        raise BootstrapError("invalid Antigravity carry prefix")
     messages = data.get("messages")
-    if not antigravity_message_rows_valid(messages):
-        return []
+    if not messages or not antigravity_message_rows_valid(messages):
+        raise BootstrapError("invalid Antigravity carry prefix")
     return messages
 
 
