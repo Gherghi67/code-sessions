@@ -3509,14 +3509,14 @@ class AntigravityCarryTests(unittest.TestCase):
         path.write_text('\n'.join(json.dumps(r) for r in records) + '\n', encoding='utf-8')
         return path
 
-    def run_helper(self, *args, env=None):
+    def run_helper(self, *args, env=None, timeout=20):
         run_env = os.environ.copy()
         run_env['CODEX_HOME'] = str(self.codex_home)
         if env:
             run_env.update(env)
         return subprocess.run(
             [sys.executable, str(HELPER), *args],
-            capture_output=True, text=True, env=run_env, timeout=20,
+            capture_output=True, text=True, env=run_env, timeout=timeout,
         )
 
     def test_seed_antigravity_creates_native_roles_and_exports_the_prefix_once(self):
@@ -3594,6 +3594,41 @@ class AntigravityCarryTests(unittest.TestCase):
         self.assertEqual(rows[1]['content'], [{'type': 'text', 'text': messages[1][1]}])
         self.assertEqual(rows[2]['content'], messages[2][1])
         self.assertEqual(rows[3]['content'], 'Follow-up')
+
+    def test_seed_antigravity_refuses_oversized_or_nonregular_project_metadata(self):
+        carry = self.root / 'carry.json'
+        carry.write_text(json.dumps({'messages': 1, 'native_messages': [['user', 'Earlier']]}),
+                         encoding='utf-8')
+        project = self.home / '.gemini/config/projects/default-cli-project.json'
+        project.parent.mkdir(parents=True)
+        app = self.home / '.gemini/antigravity-cli'
+        app.mkdir()
+        seed = ('--seed-antigravity', str(carry), '--cwd', str(self.cwd),
+                '--shared-home', str(self.home), '--antigravity-home', str(self.home),
+                '--session-id', self.AGY_ID)
+
+        metadata = b'{"id":"default-cli-project"}'
+        project.write_bytes(metadata.ljust(64 * 1024 + 1))
+        oversized = self.run_helper(*seed)
+        self.assertEqual(oversized.returncode, 1, oversized.stderr)
+        self.assertIn('default CLI project is unavailable', oversized.stderr)
+        self.assertFalse((app / 'conversations').exists())
+
+        project.unlink()
+        os.mkfifo(project)
+        nonregular = self.run_helper(*seed, timeout=5)
+        self.assertEqual(nonregular.returncode, 1, nonregular.stderr)
+        self.assertIn('default CLI project is unavailable', nonregular.stderr)
+        self.assertFalse((app / 'conversations').exists())
+
+        project.unlink()
+        target = project.with_name('existing.json')
+        target.write_bytes(metadata)
+        project.symlink_to(target)
+        linked = self.run_helper(*seed)
+        self.assertEqual(linked.returncode, 1, linked.stderr)
+        self.assertIn('default CLI project is unavailable', linked.stderr)
+        self.assertFalse((app / 'conversations').exists())
 
     def test_read_antigravity_and_export_claude_maps_native_rows_and_compaction(self):
         records = [

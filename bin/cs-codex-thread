@@ -1799,6 +1799,7 @@ AGY_USER_INPUT = 14
 AGY_PLANNER_RESPONSE = 15
 AGY_STEP_DONE = 3
 AGY_DEFAULT_PROJECT = "default-cli-project"
+AGY_DEFAULT_PROJECT_MAX_BYTES = 64 * 1024
 
 
 def agy_varint(value):
@@ -1883,6 +1884,22 @@ def agy_publish_file(directory, name, data):
         os.unlink(scratch, dir_fd=directory)
 
 
+def agy_default_project_available(shared_home):
+    project = Path(shared_home) / ".gemini/config/projects" / (AGY_DEFAULT_PROJECT + ".json")
+    try:
+        with os.fdopen(os.open(project, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > AGY_DEFAULT_PROJECT_MAX_BYTES:
+                return False
+            data = handle.read(AGY_DEFAULT_PROJECT_MAX_BYTES + 1)
+        if len(data) > AGY_DEFAULT_PROJECT_MAX_BYTES:
+            return False
+        metadata = json.loads(data.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(metadata, dict) and metadata.get("id") == AGY_DEFAULT_PROJECT
+
+
 def seed_antigravity(args):
     path = Path(args.seed_antigravity)
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
@@ -1901,14 +1918,8 @@ def seed_antigravity(args):
 
     # cs starts agy in its default CLI project. If it hasn't initialized that
     # project yet, keep the hook carry available on this launch.
-    project = Path(args.shared_home) / ".gemini/config/projects" / (AGY_DEFAULT_PROJECT + ".json")
-    with project.open(encoding="utf-8") as handle:
-        try:
-            info = json.load(handle)
-        except (ValueError, RecursionError):
-            info = None
-        if not isinstance(info, dict) or info.get("id") != AGY_DEFAULT_PROJECT:
-            raise BootstrapError("Antigravity's default CLI project is unavailable")
+    if not agy_default_project_available(args.shared_home):
+        raise BootstrapError("Antigravity's default CLI project is unavailable")
 
     conversation_id = args.session_id
     workspace = Path(args.cwd).resolve(strict=True)
