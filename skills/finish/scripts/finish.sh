@@ -50,15 +50,27 @@ finish_word() {  # dir name
 # a PR from a separate checkout, so fall back to the base's tracking remote.
 finish_remote() {  # base_dir feature_branch
     local remote base_branch
-    remote=$(git -C "$1" config --get "branch.$2.pushRemote" \
-        || git -C "$1" config --get remote.pushDefault \
-        || git -C "$1" config --get "branch.$2.remote" || true)
-    if [ -z "$remote" ] || [ "$remote" = "." ]; then
-        base_branch=$(git -C "$1" symbolic-ref -q --short HEAD || true)
-        remote=$(git -C "$1" config --get "branch.$base_branch.remote" || true)
+    if remote=$(git -C "$1" config --get "branch.$2.pushRemote"); then
+        if [ -n "$remote" ] && git -C "$1" remote get-url -- "$remote" >/dev/null 2>&1; then
+            printf '%s\n' "$remote"
+            return 0
+        fi
+        printf 'feature pushRemote does not resolve: %s\n' "${remote:-(empty)}" >&2
+        return 1
     fi
-    [ "$remote" != "." ] || remote=""
-    printf '%s\n' "${remote:-origin}"
+
+    base_branch=$(git -C "$1" symbolic-ref -q --short HEAD || true)
+    for remote in "$(git -C "$1" config --get remote.pushDefault || true)" \
+        "$(git -C "$1" config --get "branch.$2.remote" || true)" \
+        "$(git -C "$1" config --get "branch.$base_branch.remote" || true)" origin; do
+        [ -n "$remote" ] && [ "$remote" != "." ] || continue
+        if git -C "$1" remote get-url -- "$remote" >/dev/null 2>&1; then
+            printf '%s\n' "$remote"
+            return 0
+        fi
+    done
+    echo "no configured publishing remote resolved (including origin)" >&2
+    return 1
 }
 
 # owner/repo for the selected remote's GitHub fetch URL.
@@ -124,7 +136,11 @@ landing_checks() {  # repo sha
 # with its fields, or unknown with a reason. A gh failure is never "none".
 pr_lookup() {  # base_dir branch
     local remote repo owner json n err
-    remote=$(finish_remote "$1" "$2")
+    if ! remote=$(finish_remote "$1" "$2" 2>&1); then
+        echo "pr_state: unknown"
+        echo "pr_reason: $remote"
+        return 0
+    fi
     repo=$(github_repo "$1" "$remote")
     if [ -z "$repo" ]; then
         echo "pr_state: skipped"
