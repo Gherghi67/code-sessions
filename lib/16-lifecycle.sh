@@ -71,11 +71,7 @@ _cs_run_cleanup_carry() {
         && [ "$(cs_dir_identity "$_cs_run_carry_preview_dir")" = "$_cs_run_carry_preview_id" ]; then
         rm -rf -- "$_cs_run_carry_preview_dir" 2>/dev/null || true
     fi
-    if [ -n "${_cs_run_carry_vault_file:-}" ] && [ -n "${_cs_run_carry_vault_parent_id:-}" ] \
-        && [ "$(cs_dir_identity "${_cs_run_carry_vault_file%/*}")" = "$_cs_run_carry_vault_parent_id" ]; then
-        rm -f -- "$_cs_run_carry_vault_file" 2>/dev/null || true
-    fi
-    _cs_run_carry_preview_dir="" _cs_run_carry_vault_file=""
+    _cs_run_carry_preview_dir=""
 }
 
 _cs_run_cleanup() {
@@ -212,7 +208,6 @@ cs_launch_session() {  # engine, name, directory, is_new, force, merge, intent, 
     local _cs_run_interrupted="" _cs_run_native_status=""
     local _cs_run_skip_engine_record=""
     local _cs_run_carry_preview_dir="" _cs_run_carry_preview_id=""
-    local _cs_run_carry_vault_file="" _cs_run_carry_vault_parent_id=""
     local saved_exit saved_int saved_term
     local CS_RUN_ID CS_RUN_ENGINE="$engine" CS_RUN_OWNER_PID="$$" CS_LEAD_PID="$$"
     CS_RUN_ID=$(_alloc_uuid) || return 1

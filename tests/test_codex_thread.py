@@ -3541,6 +3541,13 @@ class AntigravityCarryTests(unittest.TestCase):
         seed = ('--seed-antigravity', str(carry), '--cwd', str(self.cwd),
                 '--shared-home', str(self.home), '--antigravity-home', str(self.home),
                 '--session-id', self.AGY_ID)
+        wrong_vault = self.cwd.stat()
+        refused = self.run_helper(*seed, '--antigravity-vault-id',
+                                  f'{wrong_vault.st_dev}-{wrong_vault.st_ino}')
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn('vault changed before publication', refused.stderr)
+        self.assertFalse((app / 'conversations').exists())
+        self.assertFalse((app / 'brain').exists())
         result = self.run_helper(*seed)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), self.AGY_ID)

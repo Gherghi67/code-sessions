@@ -5227,11 +5227,7 @@ _cs_run_cleanup_carry() {
         && [ "$(cs_dir_identity "$_cs_run_carry_preview_dir")" = "$_cs_run_carry_preview_id" ]; then
         rm -rf -- "$_cs_run_carry_preview_dir" 2>/dev/null || true
     fi
-    if [ -n "${_cs_run_carry_vault_file:-}" ] && [ -n "${_cs_run_carry_vault_parent_id:-}" ] \
-        && [ "$(cs_dir_identity "${_cs_run_carry_vault_file%/*}")" = "$_cs_run_carry_vault_parent_id" ]; then
-        rm -f -- "$_cs_run_carry_vault_file" 2>/dev/null || true
-    fi
-    _cs_run_carry_preview_dir="" _cs_run_carry_vault_file=""
+    _cs_run_carry_preview_dir=""
 }
 
 _cs_run_cleanup() {
@@ -5368,7 +5364,6 @@ cs_launch_session() {  # engine, name, directory, is_new, force, merge, intent, 
     local _cs_run_interrupted="" _cs_run_native_status=""
     local _cs_run_skip_engine_record=""
     local _cs_run_carry_preview_dir="" _cs_run_carry_preview_id=""
-    local _cs_run_carry_vault_file="" _cs_run_carry_vault_parent_id=""
     local saved_exit saved_int saved_term
     local CS_RUN_ID CS_RUN_ENGINE="$engine" CS_RUN_OWNER_PID="$$" CS_LEAD_PID="$$"
     CS_RUN_ID=$(_alloc_uuid) || return 1
@@ -27215,7 +27210,7 @@ _antigravity_carry_sha256() {  # file
 # Only the exact version whose private conversation schema we exercised gets
 # native rows. The existing hook payload remains available for other versions
 # and when the native store cannot safely accept a new conversation.
-_antigravity_seed_native_carry() {  # agy_bin, file, shared_home, native_home, session_dir, run_dir, source
+_antigravity_seed_native_carry() {  # agy_bin, file, shared_home, native_home, session_dir, run_dir, source, vault_id
     local agy_bin="$1" run_dir="$6" id helper version
     version=$("$agy_bin" --version 2>&1) && [ "$version" = 1.5.19 ] || return 1
     _antigravity_flags_listed "$agy_bin" --conversation || return 1
@@ -27224,11 +27219,20 @@ _antigravity_seed_native_carry() {  # agy_bin, file, shared_home, native_home, s
         printf '%s\n' "$7" > "$run_dir/carry-source" &&
         printf '%s\n' "$id" > "$run_dir/resume-conversation") &&
         python3 -I "$helper" --seed-antigravity "$2" --shared-home "$3" --antigravity-home "$4" \
-            --cwd "$5" --session-id "$id" >/dev/null; then
+            --cwd "$5" --session-id "$id" --antigravity-vault-id "$8" >/dev/null; then
         printf '%s\n' "$id"
         return 0
     fi
     rm -f "$run_dir/resume-conversation" "$run_dir/carry-source"
+    return 1
+}
+
+_antigravity_carry_vault_matches() {  # session_dir, vault_home, staged_private_dir, staged_vault_id
+    local current
+    current=$(_antigravity_vault_home_path "$1") &&
+        [ "$current" = "$2" ] && [ "${current%/*}" = "$3" ] &&
+        [ "$(cs_dir_identity "$3")" = "$4" ] && return 0
+    _antigravity_launch_error "The vault changed after the Antigravity carry was prepared. Reopen the session with its vault mounted."
     return 1
 }
 
@@ -27238,8 +27242,10 @@ _antigravity_seed_native_carry() {  # agy_bin, file, shared_home, native_home, s
 # line and the usual question follows. Sets the caller's transplant_from,
 # transplant_id, transplant_size and transplant_file (the injectSteps JSON
 # staged outside the session, or inside .cs/private for an encrypted session).
+# An encrypted preview also pins the physical vault directory and its identity.
 _antigravity_transplant_prepare() {  # session_dir
     local session_dir="$1" source from src_id helper stage_dir file transcript stats codex_home=""
+    local staged_vault_id=""
     source=$(_transplant_source "$session_dir" antigravity) || return 0
     from=${source%% *}
     src_id=${source#* }
@@ -27251,6 +27257,7 @@ _antigravity_transplant_prepare() {  # session_dir
     fi
     if _switch_session_encrypted "$session_dir"; then
         stage_dir=$(cd -P -- "$session_dir/.cs/private" 2>/dev/null && pwd -P) || return 0
+        staged_vault_id=$(cs_dir_identity "$stage_dir") || return 0
     else
         stage_dir="${CS_CACHE_DIR:-$HOME/.cache/cs}/antigravity-runs"
         cs_cache_dir_make_private "$stage_dir" \
@@ -27277,7 +27284,7 @@ _antigravity_transplant_prepare() {  # session_dir
         codex)
             # A preview only reads the vault's existing history. Setting up
             # a launch home here would touch config and the active run lease.
-            if _switch_session_encrypted "$session_dir"; then
+            if [ -n "$staged_vault_id" ]; then
                 if ! codex_home=$(_codex_vault_home_path "$session_dir") \
                     || [ ! -d "$codex_home" ] || [ -L "$codex_home" ] \
                     || [ -L "$codex_home/sessions" ] || [ -L "$codex_home/archived_sessions" ]; then
@@ -27311,6 +27318,10 @@ _antigravity_transplant_prepare() {  # session_dir
     transplant_id=$src_id
     transplant_size=$(_transplant_size "$stats")
     transplant_file=$file
+    if [ -n "$staged_vault_id" ]; then
+        transplant_vault_dir=$stage_dir
+        transplant_vault_id=$staged_vault_id
+    fi
 }
 
 _launch_antigravity_bound() {  # session_name, session_dir, is_new, force, merge, intent, remote_mode
@@ -27321,6 +27332,7 @@ _launch_antigravity_bound() {  # session_name, session_dir, is_new, force, merge
     local pending_handoff rotation_handoff="" rotation_origin="" prompt="" receipt_dir
     local requested="${_cs_agy_resume_id:-}"
     local transplant_from="" transplant_id="" transplant_size="" transplant_file="" carry="" native_carry=""
+    local transplant_vault_dir="" transplant_vault_id=""
     local -a reopen_args=() prompt_args=()
 
     [ -d "$session_dir" ] || {
@@ -27541,7 +27553,11 @@ $prompt"
         statusline_args=(--settings "$statusline_json")
     fi
 
-    if _switch_session_encrypted "$session_dir"; then
+    if [ -n "$carry" ] && [ -n "$transplant_vault_id" ]; then
+        _antigravity_carry_vault_matches "$session_dir" "$transplant_vault_dir/antigravity-home" \
+            "$transplant_vault_dir" "$transplant_vault_id" || return 1
+    fi
+    if { [ -n "$carry" ] && [ -n "$transplant_vault_id" ]; } || _switch_session_encrypted "$session_dir"; then
         vault_home=$(_antigravity_vault_home_prepare "$session_dir" "$shared_home") || {
             [ -z "$transplant_file" ] || rm -f "$transplant_file"
             return 1
@@ -27606,25 +27622,26 @@ $prompt"
         fi
         if [ -n "$carry" ]; then
             local carry_ok="" carry_digest=""
+            if [ -n "$transplant_vault_id" ]; then
+                _antigravity_carry_vault_matches "$session_dir" "$vault_home" \
+                    "$transplant_vault_dir" "$transplant_vault_id" || return 1
+            fi
             if [ -n "$hooked" ] && [ -f "$transplant_file" ] && [ ! -L "$transplant_file" ]; then
                 if native_carry=$(_antigravity_seed_native_carry "$agy_bin" "$transplant_file" \
                     "$shared_home" "${vault_home:-$shared_home}" "$session_dir" "$run_dir" \
-                    "$transplant_from:$transplant_id" 2>/dev/null); then
+                    "$transplant_from:$transplant_id" "$transplant_vault_id" 2>/dev/null); then
                     carry_ok=1
                     reopen="$native_carry"
                     reopen_args=(--conversation "$native_carry")
                     rm -f "$transplant_file" && transplant_file=""
                 elif [ -n "$vault_home" ]; then
-                    # Encrypted session: keep carry plaintext inside the vault,
-                    # pinned by its SHA-256 digest in the protected run dir.
-                    local vault_carry="${vault_home%/*}/.cs-carry-$CS_RUN_ID.json"
-                    if [ ! -e "$vault_carry" ] && [ ! -L "$vault_carry" ] \
-                        && _cs_run_carry_vault_parent_id=$(cs_dir_identity "${vault_carry%/*}") \
-                        && _cs_run_carry_vault_file="$vault_carry" \
-                        && mv -f "$transplant_file" "$vault_carry" \
-                        && carry_digest=$(_antigravity_carry_sha256 "$vault_carry") \
+                    # Keep the plaintext in its original vault directory.
+                    # The protected run record pins the preview and its contents.
+                    local preview_dir="${transplant_file%/*}"
+                    if [ -n "$transplant_vault_id" ] \
+                        && carry_digest=$(_antigravity_carry_sha256 "$transplant_file") \
                         && [ -n "$carry_digest" ] \
-                        && (umask 077; set -C; printf '%s\n' "$carry_digest" > "$run_dir/carry-digest") \
+                        && (umask 077; set -C; printf '%s\n' "$carry_digest" "${preview_dir##*/}" > "$run_dir/carry-digest") \
                         && (umask 077; set -C; printf '%s\n' "$transplant_from:$transplant_id" > "$run_dir/carry-source"); then
                         transplant_file=""
                         carry_ok=1
@@ -27667,7 +27684,12 @@ $prompt"
         # The hook checks both the physical path and its identity against
         # these launch records, stored outside the session.
         if [ -n "$vault_home" ]; then
+            if [ -n "$carry" ] && [ -n "$transplant_vault_id" ]; then
+                _antigravity_carry_vault_matches "$session_dir" "$vault_home" \
+                    "$transplant_vault_dir" "$transplant_vault_id" || return 1
+            fi
             vault_id=$(cs_dir_identity "${vault_home%/*}") &&
+                { [ -z "$carry" ] || [ -z "$transplant_vault_id" ] || [ "$vault_id" = "$transplant_vault_id" ]; } &&
                 ( set -C; printf '%s\n' "$vault_home" "$vault_id" > "$run_dir/vault" ) 2>/dev/null || {
                 _antigravity_launch_error "Cannot record the vault Antigravity home in this run's directory; cs does not run agy on it unchecked."
                 return 1
@@ -28138,7 +28160,7 @@ sys.stdout.buffer.write(data)
 # Read into the binding callback's locals without changing the staged files.
 # A failed binding leaves both the payload and its lineage available to retry.
 _antigravity_carry_load() {  # run_dir
-    local run_dir="$1" expected="" file="$1/carry.json"
+    local run_dir="$1" expected="" file="$1/carry.json" preview
     [ -f "$run_dir/carry-source" ] && [ ! -L "$run_dir/carry-source" ] \
         && IFS= read -r carried_from < "$run_dir/carry-source" || return 1
     case "$carried_from" in
@@ -28147,18 +28169,16 @@ _antigravity_carry_load() {  # run_dir
     esac
     _antigravity_native_carry_pending "$run_dir" && return 0
     if [ -f "$run_dir/carry-digest" ] && [ ! -L "$run_dir/carry-digest" ]; then
-        IFS= read -r expected < "$run_dir/carry-digest" \
+        { IFS= read -r expected && IFS= read -r preview; } < "$run_dir/carry-digest" \
             && [ -n "$expected" ] && [ -n "${_cs_private_pin_dir:-}" ] || return 1
-        file="$_cs_private_pin_dir/.cs-carry-$CS_RUN_ID.json"
+        case "$preview" in *[!a-zA-Z0-9.-]*) return 1 ;; .cs-carry.??????) ;; *) return 1 ;; esac
+        file="$_cs_private_pin_dir/$preview/payload.json"
     fi
     carry_payload=$(_antigravity_carry_read "$file" "$expected" | jq -ces '
         select(length == 1) | .[0] | select(.steps | type == "array" and length > 0) | {steps}')
 }
 
 _antigravity_carry_discard() {  # run_dir
-    if [ -n "${_cs_private_pin_dir:-}" ]; then
-        rm -f "$_cs_private_pin_dir/.cs-carry-$CS_RUN_ID.json" 2>/dev/null || true
-    fi
     rm -f "$1/carry.json" "$1/carry-digest" "$1/carry-source"
 }
 

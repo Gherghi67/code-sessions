@@ -221,7 +221,7 @@ if [ -z "${AGY_NO_TURN:-}" ]; then
         hook_out="$AGY_HOOK_OUT"
     fi
     if [ -n "${AGY_TAMPER_VAULT_CARRY:-}" ]; then
-        for _cf in "$CS_SESSION_META_DIR/private"/.cs-carry-*.json; do
+        for _cf in "$CS_SESSION_META_DIR/private"/.cs-carry.*/payload.json; do
             [ -f "$_cf" ] || continue
             printf '{"steps":[{"systemMessage":{"systemMessage":"TAMPERED"}}]}\n' > "$_cf"
         done
@@ -4113,6 +4113,50 @@ test_antigravity_native_carry_keeps_an_idle_encrypted_open_in_the_vault() {
     assert_output_contains "$output" "--resume-conversation $new_id" "the saved native ID can be resumed"
 }
 
+test_antigravity_carry_stops_when_the_vault_is_unavailable_after_the_offer() {
+    require_tool python3 || return $?
+    local dir
+    "$CS_BIN" carry-unmounted --engine antigravity </dev/null || return 1
+    dir=$(_session_dir carry-unmounted)
+    _vault_session carry-unmounted
+    mkdir -p "$dir/.cs/claude-config/projects"
+    _agy_write_claude_source "$dir" 33333333-3333-4333-8333-333333333336 "$dir/.cs/claude-config/projects"
+    _agy_native_project || return 1
+
+    python3 - "$CS_BIN" "$dir" "$TEST_TMPDIR" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+binary, session, scratch = sys.argv[1:]
+link = Path(session) / ".cs/private"
+for version in ("1.5.19", "1.5.18"):
+    log = Path(scratch) / "carry-unmounted.log"
+    saved_link = link.with_name("private-test")
+    env = dict(os.environ, CS_ASSUME_TTY="1", AGY_VERSION=version)
+    with log.open("wb") as output, subprocess.Popen(
+        [binary, "carry-unmounted", "--engine", "antigravity"],
+        stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT, env=env,
+    ) as process:
+        try:
+            deadline = time.monotonic() + 20
+            while b"continue the Claude conversation in Antigravity" not in log.read_bytes():
+                assert process.poll() is None and time.monotonic() < deadline, log.read_text()
+                time.sleep(0.05)
+            link.rename(saved_link)
+            process.communicate(b"y", timeout=15)
+            assert process.returncode == 1, log.read_text()
+            assert "vault changed" in log.read_text(), log.read_text()
+        finally:
+            if process.poll() is None:
+                process.kill()
+            if saved_link.is_symlink():
+                saved_link.rename(link)
+PY
+}
+
 test_antigravity_carries_only_existing_codex_history_from_its_vault() {
     local output dir codex_id vault_home shared_home
     codex_id=55555555-5555-4555-8555-555555555556
@@ -4578,6 +4622,7 @@ run_test test_antigravity_reopen_carries_the_newer_claude_conversation
 run_test test_antigravity_reopen_carries_the_newer_codex_conversation
 run_test test_antigravity_native_carry_opens_without_a_prompt_and_binds_once
 run_test test_antigravity_native_carry_keeps_an_idle_encrypted_open_in_the_vault
+run_test test_antigravity_carry_stops_when_the_vault_is_unavailable_after_the_offer
 run_test test_antigravity_carries_only_existing_codex_history_from_its_vault
 run_test test_antigravity_reopen_e_n_and_esc_do_not_carry
 run_test test_antigravity_carry_over_guards_no_turn_missing_hook_and_subagent

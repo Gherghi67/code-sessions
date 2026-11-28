@@ -1910,7 +1910,15 @@ def seed_antigravity(args):
     # prefix with this conversation so it can be carried out again.
     prefix = json.dumps({"id": conversation_id, "messages": messages}, ensure_ascii=False).encode("utf-8")
     with contextlib.ExitStack() as stack:
-        directory = stack.enter_context(agy_private_directory(args.antigravity_home))
+        native_home = Path(args.antigravity_home)
+        if args.antigravity_vault_id:
+            vault = stack.enter_context(agy_private_directory(native_home.parent))
+            info = os.fstat(vault)
+            if args.antigravity_vault_id != "{}-{}".format(info.st_dev, info.st_ino):
+                raise BootstrapError("Antigravity carry vault changed before publication")
+            directory = stack.enter_context(agy_private_directory(native_home.name, parent=vault))
+        else:
+            directory = stack.enter_context(agy_private_directory(native_home))
         directory = stack.enter_context(agy_private_directory(".gemini", parent=directory))
         directory = stack.enter_context(agy_private_directory("antigravity-cli", parent=directory, create=True))
         conversations = stack.enter_context(agy_private_directory("conversations", parent=directory, create=True))
@@ -2753,6 +2761,7 @@ def main():
     parser.add_argument("--vault-check", action="store_true",
                         help="print, as JSON, the sandbox settings and untrusted hooks of the vault home in CODEX_HOME")
     parser.add_argument("--shared-home")
+    parser.add_argument("--antigravity-vault-id")
     parser.add_argument("--home")
     parser.add_argument("--export-claude", action="store_true",
                         help="write --thread-id or --from-antigravity history to --out as a Claude transcript")
