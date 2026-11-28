@@ -51,7 +51,7 @@ finish_word() {  # dir name
 finish_remote() {  # base_dir feature_branch
     local remote base_branch
     if remote=$(git -C "$1" config --get "branch.$2.pushRemote"); then
-        if [ -n "$remote" ] && git -C "$1" remote get-url -- "$remote" >/dev/null 2>&1; then
+        if [ -n "$remote" ] && git -C "$1" remote get-url --push -- "$remote" >/dev/null 2>&1; then
             printf '%s\n' "$remote"
             return 0
         fi
@@ -64,7 +64,7 @@ finish_remote() {  # base_dir feature_branch
         "$(git -C "$1" config --get "branch.$2.remote" || true)" \
         "$(git -C "$1" config --get "branch.$base_branch.remote" || true)" origin; do
         [ -n "$remote" ] && [ "$remote" != "." ] || continue
-        if git -C "$1" remote get-url -- "$remote" >/dev/null 2>&1; then
+        if git -C "$1" remote get-url --push -- "$remote" >/dev/null 2>&1; then
             printf '%s\n' "$remote"
             return 0
         fi
@@ -73,19 +73,35 @@ finish_remote() {  # base_dir feature_branch
     return 1
 }
 
-# owner/repo for the selected remote's GitHub fetch URL.
-github_repo() {  # dir remote
-    local url
-    url=$(git -C "$1" remote get-url -- "$2" 2>/dev/null) || return 0
+# owner/repo for a GitHub URL, regardless of transport.
+github_repo() {  # url
+    local url="$1"
     case "$url" in
         https://github.com/*|http://github.com/*|ssh://git@github.com/*|git@github.com:*) ;;
         *) return 0 ;;
     esac
     url="${url#*github.com}"
     url="${url#[:/]}"
-    url="${url%.git}"
     url="${url%/}"
+    url="${url%.git}"
+    [[ "$url" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] || return 1
     printf '%s\n' "$url"
+}
+
+# A named remote can push and fetch different repositories. Find a remote in
+# the base checkout that can fetch the repository we will query on GitHub.
+finish_fetch_remote() {  # base_dir preferred_remote publishing_repo
+    local remote url repo wanted
+    wanted=$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')
+    while IFS= read -r remote; do
+        url=$(git -C "$1" remote get-url -- "$remote" 2>/dev/null) || continue
+        repo=$(github_repo "$url") || continue
+        if [ "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" = "$wanted" ]; then
+            printf 'pr_remote: %s\npr_fetch_url: %s\n' "$remote" "$url"
+            return 0
+        fi
+    done < <(printf '%s\n' "$2"; git -C "$1" remote)
+    return 1
 }
 
 # gh with a 10 s ceiling. perl's alarm and fork exist on every platform cs
@@ -135,19 +151,34 @@ landing_checks() {  # repo sha
 # PR state for a head branch, as pr_* lines. Three shapes only: none, a state
 # with its fields, or unknown with a reason. A gh failure is never "none".
 pr_lookup() {  # base_dir branch
-    local remote repo owner json n err
+    local remote push_url repo fetch_source owner json n err
     if ! remote=$(finish_remote "$1" "$2" 2>&1); then
         echo "pr_state: unknown"
         echo "pr_reason: $remote"
         return 0
     fi
-    repo=$(github_repo "$1" "$remote")
+    if ! push_url=$(git -C "$1" remote get-url --push --all -- "$remote" 2>/dev/null) \
+        || [ -z "$push_url" ] || [[ "$push_url" == *$'\n'* ]]; then
+        echo "pr_state: unknown"
+        echo "pr_reason: $remote must have one effective push URL"
+        return 0
+    fi
+    if ! repo=$(github_repo "$push_url"); then
+        echo "pr_state: unknown"
+        echo "pr_reason: $remote has an invalid GitHub push URL"
+        return 0
+    fi
     if [ -z "$repo" ]; then
         echo "pr_state: skipped"
         echo "pr_reason: $remote is not a GitHub remote"
         return 0
     fi
-    echo "pr_remote: $remote"
+    if ! fetch_source=$(finish_fetch_remote "$1" "$remote" "$repo"); then
+        echo "pr_state: unknown"
+        echo "pr_reason: no remote in the base checkout fetches $repo"
+        return 0
+    fi
+    printf '%s\n' "$fetch_source"
     owner="${repo%%/*}"
     if ! command -v gh >/dev/null 2>&1; then
         echo "pr_state: unknown"

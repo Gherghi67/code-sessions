@@ -353,6 +353,32 @@ test_prepare_refuses_an_unresolved_feature_push_override() {
     assert_file_not_exists "$TEST_TMPDIR/gh.argv" "does not query a fallback repository" || return 1
 }
 
+test_prepare_matches_the_push_repository_to_a_fetch_remote() {
+    finish_fixture myproj fix-auth > /dev/null
+    local base="$CS_SESSIONS_ROOT/myproj" out
+    git -C "$base" remote add github "https://github.com/Publish-Org/example-repo.git"
+    stub_gh '[{"number":3,"state":"OPEN","url":"https://github.com/publish-org/example-repo/pull/3","baseRefName":"main","headRefOid":"aaa","headRepositoryOwner":{"login":"publish-org"},"isCrossRepository":false}]'
+
+    out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl \
+        GIT_CONFIG_VALUE_0="git@github.com:publish-org/example-repo.git" \
+        CLAUDE_SESSION_DIR="$base" CLAUDE_SESSION_NAME=myproj bash "$FINISH" prepare fix-auth 2>&1)
+    assert_eq "OPEN" "$(key "$out" pr_state)" "finds the fork PR: $out" || return 1
+    assert_eq "github" "$(key "$out" pr_remote)" "fetches from the remote for that fork" || return 1
+    assert_file_contains "$TEST_TMPDIR/gh.argv" "pr list --repo publish-org/example-repo --head cs/fix-auth" "queries the effective push repository" || return 1
+}
+
+test_prepare_refuses_a_push_repository_without_a_matching_fetch_remote() {
+    finish_fixture myproj fix-auth > /dev/null
+    local base="$CS_SESSIONS_ROOT/myproj" out
+    git -C "$base" remote set-url --push origin "git@github.com:publish-org/example-repo.git"
+    stub_gh '[]'
+
+    out=$(CLAUDE_SESSION_DIR="$base" CLAUDE_SESSION_NAME=myproj bash "$FINISH" prepare fix-auth 2>&1)
+    assert_eq "unknown" "$(key "$out" pr_state)" "no matching fetch source: $out" || return 1
+    assert_output_contains "$out" "publish-org/example-repo" "names the unbound repository" || return 1
+    assert_file_not_exists "$TEST_TMPDIR/gh.argv" "does not query an unbound repository" || return 1
+}
+
 test_prepare_reports_an_open_pr() {
     finish_fixture myproj fix-auth > /dev/null
     stub_gh '[{"number":3,"state":"OPEN","url":"https://github.com/example-org/example-repo/pull/3","mergeCommit":null,"mergedAt":null,"baseRefName":"main","headRefOid":"aaa","headRepositoryOwner":{"login":"example-org"},"isCrossRepository":false}]'
@@ -960,6 +986,8 @@ run_test test_prepare_reports_a_merged_pr
 run_test test_prepare_finds_the_pr_on_the_publishing_remote
 run_test test_prepare_falls_back_after_a_stale_push_default
 run_test test_prepare_refuses_an_unresolved_feature_push_override
+run_test test_prepare_matches_the_push_repository_to_a_fetch_remote
+run_test test_prepare_refuses_a_push_repository_without_a_matching_fetch_remote
 run_test test_prepare_reports_the_landing_commits_checks
 run_test test_prepare_filters_a_cross_repository_pr_from_the_same_owner_login
 run_test test_prepare_filters_a_pr_whose_head_owner_is_another_account
