@@ -8259,14 +8259,15 @@ integrate_remote_fixture() {  # base task
     printf '%s\n' "$sha"
 }
 
-# Land the feature on origin's base branch the way a merged PR does (a merge
-# commit), through a throwaway clone. Prints the landing commit.
-land_pr_on_origin() {  # base_dir task [--squash]
-    local base_dir="$1" task="$2" how="${3:-}" clone branch
+# Land the feature on a remote's base branch the way a merged PR does,
+# through a throwaway clone. Prints the landing commit.
+land_pr_on_remote() {  # base_dir task [--squash] [remote]
+    local base_dir="$1" task="$2" how="${3:-}" remote="${4:-origin}" clone branch url
     branch=$(git -C "$base_dir" symbolic-ref --short HEAD)
+    url=$(git -C "$base_dir" remote get-url -- "$remote")
     clone="$TEST_TMPDIR/pr-clone"
     rm -rf "$clone"
-    git clone -q "$TEST_TMPDIR/origin.git" "$clone" 2>/dev/null
+    git clone -q "$url" "$clone" 2>/dev/null
     git -C "$clone" checkout -q "$branch"
     if [ "$how" = "--squash" ]; then
         git -C "$clone" merge -q --squash "origin/cs/$task" >/dev/null 2>&1
@@ -8282,7 +8283,7 @@ test_integrate_from_remote_fast_forwards_onto_the_pr_merge_commit() {
     local sha base_dir M output status=0
     sha=$(integrate_remote_fixture myproj fix-auth)
     base_dir="$CS_SESSIONS_ROOT/myproj"
-    M=$(land_pr_on_origin "$base_dir" fix-auth)
+    M=$(land_pr_on_remote "$base_dir" fix-auth)
     git -C "$base_dir" fetch -q origin
     output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote -- true 2>&1) || status=$?
     assert_eq "0" "$status" "remote landing succeeds: $output" || return 1
@@ -8295,18 +8296,20 @@ test_integrate_from_remote_fast_forwards_onto_the_pr_merge_commit() {
 
 test_integrate_from_remote_uses_the_selected_remote_branch() {
     integrate_remote_fixture myproj fix-auth > /dev/null
-    local base_dir="$CS_SESSIONS_ROOT/myproj" merge_commit branch output status=0
+    local base_dir="$CS_SESSIONS_ROOT/myproj" fork="$TEST_TMPDIR/fork.git" merge_commit branch output status=0
     branch=$(git -C "$base_dir" symbolic-ref --short HEAD)
-    merge_commit=$(land_pr_on_origin "$base_dir" fix-auth)
-    git -C "$base_dir" remote add github "$TEST_TMPDIR/origin.git"
+    git clone -q --bare "$TEST_TMPDIR/origin.git" "$fork"
+    git -C "$base_dir" remote add github "$fork"
+    merge_commit=$(land_pr_on_remote "$base_dir" fix-auth "" github)
     git -C "$base_dir" fetch -q github
 
-    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$merge_commit" --from-remote -- true 2>&1) || status=$?
+    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$merge_commit" --from-remote --pr-base "$branch" -- true 2>&1) || status=$?
     assert_eq "1" "$status" "the default remote does not have the PR merge" || return 1
     assert_output_contains "$output" "not reachable from origin/$branch" "names the checked ref" || return 1
     status=0
-    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$merge_commit" --from-remote --remote github -- true 2>&1) || status=$?
-    assert_eq "0" "$status" "the selected remote has the PR merge: $output" || return 1
+    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$merge_commit" --from-remote --remote github \
+        --pr-base "$branch" --pr-fetch-url "$fork" -- true 2>&1) || status=$?
+    assert_eq "0" "$status" "the fork has the PR merge: $output" || return 1
     assert_eq "$merge_commit" "$(git -C "$base_dir" rev-parse HEAD)" "lands the reviewed merge" || return 1
 }
 
@@ -8315,7 +8318,7 @@ test_integrate_pr_fetches_the_exact_base_outside_the_remote_refspec() {
     local base="$CS_SESSIONS_ROOT/myproj" branch M old output status=0
     branch=$(git -C "$base" symbolic-ref --short HEAD)
     old=$(git -C "$base" rev-parse "refs/remotes/origin/$branch")
-    M=$(land_pr_on_origin "$base" fix-auth)
+    M=$(land_pr_on_remote "$base" fix-auth)
     git -C "$base" config remote.origin.fetch '+refs/heads/cs/*:refs/remotes/origin/cs/*'
 
     output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote --pr-base "$branch" -- true 2>&1) || status=$?
@@ -8329,7 +8332,7 @@ test_integrate_pr_refuses_landing_from_a_stale_tracking_ref() {
     local base="$CS_SESSIONS_ROOT/myproj" branch M old output status=0
     branch=$(git -C "$base" symbolic-ref --short HEAD)
     old=$(git -C "$base" rev-parse HEAD)
-    M=$(land_pr_on_origin "$base" fix-auth)
+    M=$(land_pr_on_remote "$base" fix-auth)
     git -C "$base" fetch -q origin
     git --git-dir="$TEST_TMPDIR/origin.git" update-ref "refs/heads/$branch" "$old" "$M"
     git -C "$base" config remote.origin.fetch '+refs/heads/cs/*:refs/remotes/origin/cs/*'
@@ -8345,7 +8348,7 @@ test_integrate_pr_refuses_a_different_branch_at_the_same_commit() {
     local base="$CS_SESSIONS_ROOT/myproj" branch M old output status=0
     branch=$(git -C "$base" symbolic-ref --short HEAD)
     old=$(git -C "$base" rev-parse HEAD)
-    M=$(land_pr_on_origin "$base" fix-auth)
+    M=$(land_pr_on_remote "$base" fix-auth)
     git -C "$base" fetch -q origin
     git -C "$base" branch other
     git -C "$base" push -q origin "$M:refs/heads/other"
@@ -8361,7 +8364,7 @@ test_integrate_pr_refuses_a_changed_fetch_url() {
     integrate_remote_fixture myproj fix-auth > /dev/null
     local base="$CS_SESSIONS_ROOT/myproj" branch M output status=0
     branch=$(git -C "$base" symbolic-ref --short HEAD)
-    M=$(land_pr_on_origin "$base" fix-auth)
+    M=$(land_pr_on_remote "$base" fix-auth)
     git -C "$base" fetch -q origin
 
     output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote --pr-base "$branch" \
@@ -8380,7 +8383,7 @@ test_integrate_from_remote_after_a_local_integrate_still_lands() {
     (cd "$base_dir" && git commit -q --allow-empty -m "local only")
     local L
     L=$(git -C "$base_dir" rev-parse HEAD)
-    M=$(land_pr_on_origin "$base_dir" fix-auth)
+    M=$(land_pr_on_remote "$base_dir" fix-auth)
     git -C "$base_dir" fetch -q origin
     output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote -- true 2>&1) || status=$?
     assert_eq "0" "$status" "mixed landing succeeds: $output" || return 1
@@ -8400,7 +8403,7 @@ test_integrate_from_remote_skips_the_gate_with_ci_green_when_base_is_an_ancestor
     local sha base_dir M output status=0
     sha=$(integrate_remote_fixture myproj fix-auth)
     base_dir="$CS_SESSIONS_ROOT/myproj"
-    M=$(land_pr_on_origin "$base_dir" fix-auth)
+    M=$(land_pr_on_remote "$base_dir" fix-auth)
     git -C "$base_dir" fetch -q origin
     output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote --ci-green -- sh -c 'touch "$0/gate-ran"' "$TEST_TMPDIR" 2>&1) || status=$?
     assert_eq "0" "$status" "remote landing succeeds: $output" || return 1
@@ -8416,7 +8419,7 @@ test_integrate_from_remote_runs_the_gate_without_ci_green() {
     local sha base_dir M output status=0
     sha=$(integrate_remote_fixture myproj fix-auth)
     base_dir="$CS_SESSIONS_ROOT/myproj"
-    M=$(land_pr_on_origin "$base_dir" fix-auth)
+    M=$(land_pr_on_remote "$base_dir" fix-auth)
     git -C "$base_dir" fetch -q origin
     output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote -- sh -c 'touch "$0/gate-ran"' "$TEST_TMPDIR" 2>&1) || status=$?
     assert_eq "0" "$status" "remote landing succeeds: $output" || return 1
@@ -8432,7 +8435,7 @@ test_integrate_from_remote_runs_the_gate_when_base_diverged() {
     base_dir="$CS_SESSIONS_ROOT/myproj"
     echo "local change" > "$base_dir/local.txt"
     (cd "$base_dir" && git add local.txt && git commit -q -m "local only")
-    M=$(land_pr_on_origin "$base_dir" fix-auth)
+    M=$(land_pr_on_remote "$base_dir" fix-auth)
     git -C "$base_dir" fetch -q origin
     output=$("$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote --ci-green -- sh -c 'touch "$0/gate-ran"' "$TEST_TMPDIR" 2>&1) || status=$?
     assert_eq "0" "$status" "mixed landing succeeds: $output" || return 1
@@ -8466,7 +8469,7 @@ test_integrate_from_remote_squash_leaves_feature_tip_unintegrated() {
     local sha base_dir M status=0
     sha=$(integrate_remote_fixture myproj fix-auth)
     base_dir="$CS_SESSIONS_ROOT/myproj"
-    M=$(land_pr_on_origin "$base_dir" fix-auth --squash)
+    M=$(land_pr_on_remote "$base_dir" fix-auth --squash)
     git -C "$base_dir" fetch -q origin
     "$CS_BIN" myproj -integrate-feature fix-auth "$M" --from-remote -- true >/dev/null 2>&1 || status=$?
     assert_eq "0" "$status" "squash landing succeeds" || return 1
