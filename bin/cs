@@ -27211,10 +27211,14 @@ _antigravity_carry_sha256() {  # file
 # native rows. The existing hook payload remains available for other versions
 # and when the native store cannot safely accept a new conversation.
 _antigravity_seed_native_carry() {  # agy_bin, file, shared_home, native_home, session_dir, run_dir, source, vault_id
-    local agy_bin="$1" run_dir="$6" id helper version
+    local agy_bin="$1" run_dir="$6" id helper version receipt
     version=$("$agy_bin" --version 2>&1) && [ "$version" = 1.5.19 ] || return 1
     _antigravity_flags_listed "$agy_bin" --conversation || return 1
     helper=$(_codex_thread_helper) && id=$(_alloc_uuid) && _is_uuid "$id" || return 1
+    receipt=$(_antigravity_native_carry_receipt "$5" "$id") &&
+        cs_cache_dir_make_private "${receipt%/*}" &&
+        _launch_handoff_receipt_dir_ok "${receipt%/*}" "$5" &&
+        (umask 077; set -C; printf '%s\n' "$7" "${8:+vault}" > "$receipt") || return 1
     if (umask 077; set -C
         printf '%s\n' "$7" > "$run_dir/carry-source" &&
         printf '%s\n' "$id" > "$run_dir/resume-conversation") &&
@@ -27223,8 +27227,27 @@ _antigravity_seed_native_carry() {  # agy_bin, file, shared_home, native_home, s
         printf '%s\n' "$id"
         return 0
     fi
-    rm -f "$run_dir/resume-conversation" "$run_dir/carry-source"
+    rm -f "$run_dir/resume-conversation" "$run_dir/carry-source" "$receipt"
     return 1
+}
+
+# Only the source ID and storage kind outlive an idle run. Scope the receipt
+# to this session and imported conversation in the protected launch cache.
+_antigravity_native_carry_receipt() {  # session_dir, conversation_id
+    local dir
+    _is_uuid "$2" && dir=$(_launch_handoff_receipt_dir "$1" antigravity) || return 1
+    printf '%s/native-carry-%s\n' "$dir" "$2"
+}
+
+_antigravity_restore_native_carry() {  # session_dir, requested_id, run_dir, vault_home
+    local receipt source storage
+    receipt=$(_antigravity_native_carry_receipt "$1" "$2") || return 1
+    [ -e "$receipt" ] || [ -L "$receipt" ] || return 0
+    _launch_handoff_receipt_dir_ok "${receipt%/*}" "$1" &&
+        [ -f "$receipt" ] && [ ! -L "$receipt" ] &&
+        { IFS= read -r source && IFS= read -r storage; } < "$receipt" &&
+        [ "$storage" = "${4:+vault}" ] &&
+        (umask 077; set -C; printf '%s\n' "$source" > "$3/carry-source")
 }
 
 _antigravity_carry_vault_matches() {  # session_dir, vault_home, staged_private_dir, staged_vault_id
@@ -27620,6 +27643,10 @@ $prompt"
             _antigravity_launch_error "Could not record the selected Antigravity conversation."
             return 1
         fi
+        if [ -n "$requested" ] && ! _antigravity_restore_native_carry "$session_dir" "$requested" "$run_dir" "$vault_home"; then
+            _antigravity_launch_error "Cannot recover the selected Antigravity carry. Reopen it with its original storage available."
+            return 1
+        fi
         if [ -n "$carry" ]; then
             local carry_ok="" carry_digest=""
             if [ -n "$transplant_vault_id" ]; then
@@ -27732,7 +27759,8 @@ $prompt"
     # A staged carry leaves the source engine current until the hook binds
     # the new conversation. Ordinary opens and carry fallbacks record agy
     # before it starts, so cs commands inside it see the running engine.
-    if [ -z "$carry" ] && ! cs_run_with_lease "$meta_dir" _cs_set_local_state_unlocked "$meta_dir/local/state" engine antigravity; then
+    if [ -z "$carry" ] && ! _antigravity_native_carry_pending "$run_dir" \
+        && ! cs_run_with_lease "$meta_dir" _cs_set_local_state_unlocked "$meta_dir/local/state" engine antigravity; then
         _antigravity_launch_error "Could not record the session's engine in $meta_dir/local/state"
         return 1
     fi
@@ -27859,10 +27887,11 @@ $prompt"
     if [ -n "$rotation_handoff" ] && _handoff_is_unconsumed "$pending_handoff"; then
         warn "The Antigravity handoff attempt needs recovery. Reopen with: cs $session_name --resume. If no consumer was recorded, inspect native agy history first; do not replay with --from-handoff."
     fi
-    if [ -n "$carry" ] && [ -n "$run_dir" ] && [ ! -e "$run_dir/bound" ] && [ ! -L "$run_dir/bound" ]; then
+    if [ -n "$run_dir" ] && { [ -n "$carry" ] || _antigravity_native_carry_pending "$run_dir"; } \
+        && [ ! -e "$run_dir/bound" ] && [ ! -L "$run_dir/bound" ]; then
         _cs_run_skip_engine_record=1
-        if [ -n "$native_carry" ]; then
-            warn "The carried conversation is saved, but cs saw no turn start. To resume it: cs $session_name --engine antigravity --resume-conversation $native_carry"
+        if _antigravity_native_carry_pending "$run_dir"; then
+            warn "The carried conversation is saved, but cs saw no turn start. To resume it: cs $session_name --engine antigravity --resume-conversation $reopen"
         else
             warn "cs saw no turn start in this run, so the carried-over conversation was not loaded and the Antigravity binding is unchanged."
         fi
@@ -28136,7 +28165,7 @@ _antigravity_carry_pending() {  # run_dir
 # Native carry uses the explicit resume guard. An invocation from another
 # conversation cannot bind the run or receive its mail while that guard is up.
 _antigravity_native_carry_pending() {  # run_dir
-    [ -f "$1/resume-conversation" ] && [ ! -L "$1/resume-conversation" ] \
+    [ -n "$1" ] && [ -f "$1/resume-conversation" ] && [ ! -L "$1/resume-conversation" ] \
         && [ -f "$1/carry-source" ] && [ ! -L "$1/carry-source" ]
 }
 
@@ -28194,7 +28223,7 @@ _antigravity_carry_discard() {  # run_dir
 # binds only a session that has no conversation yet (or the legacy word).
 _antigravity_hook_bind() {  # session_dir, conversation_id, run_dir
     local session_dir="$1" id="$2" run_dir="$3" previous opened="" source=startup reason=fresh log_dir handoff="" receipt_dir carried_from=""
-    local carry_payload="" carry_skipped=""
+    local carry_payload="" carry_skipped="" native_import=""
     if [ -n "$run_dir" ]; then
         if _antigravity_explicit_resume_pending "$run_dir"; then
             local expected
@@ -28248,17 +28277,32 @@ _antigravity_hook_bind() {  # session_dir, conversation_id, run_dir
         fi
         if [ -n "$run_dir" ] && _antigravity_carry_pending "$run_dir"; then
             _antigravity_carry_load "$run_dir" || return 1
+            if _antigravity_native_carry_pending "$run_dir"; then
+                native_import=$(_antigravity_native_carry_receipt "$session_dir" "$id") &&
+                    _launch_handoff_receipt_dir_ok "${native_import%/*}" "$session_dir" || return 1
+            fi
             source=transplant
             reason=transplant
         fi
         if [ "$previous" != "$id" ]; then
             cs_binding_write "$session_dir" antigravity "$id" || return 1
         fi
-        if [ "$previous" != "$id" ] || [ -n "$carry_payload$carry_skipped" ]; then
+        if [ "$previous" != "$id" ] || [ -n "$carry_payload$carry_skipped$native_import" ]; then
             _cs_set_local_state_unlocked "$session_dir/.cs/local/state" engine antigravity || return 1
         fi
     fi
     if [ "$reason" = transplant ]; then
+        if [ -n "$native_import" ]; then
+            local from_id="$previous"
+            if [ "$previous" != "$id" ] || ! jq -e --arg to "$id" --arg src "$carried_from" '
+                select(.event == "rotated" and .engine == "antigravity" and .reason == "transplant"
+                    and .to == $to and .carried_from == $src)
+            ' "$session_dir/.cs/timeline.jsonl" >/dev/null 2>&1; then
+                [ "$from_id" != "$id" ] && _is_uuid "$from_id" || from_id=""
+                _timeline_rotated "$session_dir" "$from_id" "$id" transplant "" antigravity "$carried_from" || return 1
+            fi
+            rm -f "$native_import" || return 1
+        fi
         _antigravity_carry_discard "$run_dir" || return 1
         [ -z "$carry_payload" ] || printf '%s\n' "$carry_payload" >&3
     fi
@@ -28270,11 +28314,11 @@ _antigravity_hook_bind() {  # session_dir, conversation_id, run_dir
             CS_WRITE_QUIET=1 cs_append_inside "$log_dir/session.log" printf '%s - Rebound antigravity conversation: %s -> %s\n' \
                 "$(date '+%Y-%m-%d %H:%M:%S')" "${previous:-none}" "$id" || true
         fi
-        if [ "$reason" = transplant ]; then
+        if [ "$reason" = transplant ] && [ -z "$native_import" ]; then
             local from_id="$previous"
             _is_uuid "$from_id" || from_id=""
             _timeline_rotated "$session_dir" "$from_id" "$id" transplant "" antigravity "$carried_from" || true
-        elif _is_uuid "$previous" && [ "$reason" != handoff ]; then
+        elif _is_uuid "$previous" && [ "$reason" != handoff ] && [ "$reason" != transplant ]; then
             _timeline_rotated "$session_dir" "$previous" "$id" "$reason" "$handoff" antigravity || true
         fi
     fi

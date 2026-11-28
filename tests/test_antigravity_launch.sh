@@ -4094,7 +4094,7 @@ test_antigravity_native_carry_opens_without_a_prompt_and_binds_once() {
 }
 
 test_antigravity_native_carry_keeps_an_idle_encrypted_open_in_the_vault() {
-    local output dir old_id claude_id new_id
+    local output dir old_id claude_id new_id idle_state
     old_id=11111111-1111-4111-8111-111111111111
     claude_id=33333333-3333-4333-8333-333333333333
     AGY_NEW_ID="$old_id" "$CS_BIN" native-vault --engine antigravity </dev/null || return 1
@@ -4110,7 +4110,21 @@ test_antigravity_native_carry_keeps_an_idle_encrypted_open_in_the_vault() {
     assert_file_contains "$VAULT_HOME/.gemini/antigravity-cli/brain/$new_id/cs-carried.json" "COPPER-OWL" "the imported prefix stays in the vault" || return 1
     assert_not_exists "$HOME/.gemini/antigravity-cli/conversations/$new_id.db" "no shared native history" || return 1
     assert_eq "$old_id" "$(_binding native-vault)" "an idle open keeps the earlier binding" || return 1
-    assert_output_contains "$output" "--resume-conversation $new_id" "the saved native ID can be resumed"
+    assert_output_contains "$output" "--resume-conversation $new_id" "the saved native ID can be resumed" || return 1
+
+    AGY_VERSION=1.5.19 AGY_NO_TURN=1 \
+        "$CS_BIN" native-vault --engine antigravity --resume-conversation "$new_id" </dev/null || return 1
+    assert_eq "$old_id" "$(_binding native-vault)" "an idle resume also leaves the binding alone" || return 1
+    idle_state=$(cat "$dir/.cs/local/state")
+    AGY_VERSION=1.5.19 AGY_BEFORE_RESUME=22222222-2222-4222-8222-222222222222 \
+        "$CS_BIN" native-vault --engine antigravity --resume-conversation "$new_id" </dev/null || return 1
+    assert_eq "$new_id" "$(_binding native-vault)" "a typed turn binds the imported ID" || return 1
+    AGY_VERSION=1.5.19 "$CS_BIN" native-vault --engine antigravity --resume-conversation "$new_id" </dev/null || return 1
+    jq -es --arg from "$old_id" --arg to "$new_id" --arg src "claude:$claude_id" '
+        map(select(.event == "rotated" and .engine == "antigravity" and .to == $to))
+        | length == 1 and .[0].from == $from and .[0].reason == "transplant" and .[0].carried_from == $src
+    ' "$dir/.cs/timeline.jsonl" >/dev/null || { echo "  FAIL: resumed carry did not record lineage once"; return 1; }
+    assert_output_contains "$idle_state" 'engine: claude' "the source stays current until binding"
 }
 
 test_antigravity_carry_stops_when_the_vault_is_unavailable_after_the_offer() {
