@@ -1870,7 +1870,7 @@ def agy_private_directory(path, *, parent=None, create=False):
         os.close(fd)
 
 
-def agy_publish_file(directory, name, data):
+def agy_publish_file(directory, name, source):
     # Link a complete private file into the destination. An existing entry
     # (including a dangling symlink) always wins.
     scratch = ".cs-carry-" + uuid.uuid4().hex
@@ -1878,7 +1878,7 @@ def agy_publish_file(directory, name, data):
                  0o600, dir_fd=directory)
     try:
         with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
+            shutil.copyfileobj(source, handle)
         os.link(scratch, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
     finally:
         os.unlink(scratch, dir_fd=directory)
@@ -1925,16 +1925,14 @@ def seed_antigravity(args):
     workspace = Path(args.cwd).resolve(strict=True)
     # The preview directory is created privately by cs, inside the vault for
     # encrypted sessions. This also supports Python releases without serialize().
-    with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
+    with tempfile.TemporaryDirectory(dir=path.parent) as scratch, contextlib.ExitStack() as stack:
         database = Path(scratch) / "history.db"
         with contextlib.closing(sqlite3.connect(database)) as db, db:
             write_agy_trajectory(db, conversation_id, workspace, messages)
-        database_bytes = database.read_bytes()
 
-    # agy's own JSONL starts at the first typed turn. Keep its imported
-    # prefix with this conversation so it can be carried out again.
-    prefix = json.dumps({"id": conversation_id, "messages": messages}, ensure_ascii=False).encode("utf-8")
-    with contextlib.ExitStack() as stack:
+        # agy's own JSONL starts at the first typed turn. Keep its imported
+        # prefix with this conversation so it can be carried out again.
+        prefix = json.dumps({"id": conversation_id, "messages": messages}, ensure_ascii=False).encode("utf-8")
         native_home = Path(args.antigravity_home)
         if args.antigravity_vault_id:
             vault = stack.enter_context(agy_private_directory(native_home.parent))
@@ -1951,9 +1949,10 @@ def seed_antigravity(args):
         os.mkdir(conversation_id, 0o700, dir_fd=brain)
         try:
             with agy_private_directory(conversation_id, parent=brain) as imported:
-                agy_publish_file(imported, "cs-carried.json", prefix)
+                agy_publish_file(imported, "cs-carried.json", io.BytesIO(prefix))
                 try:
-                    agy_publish_file(conversations, conversation_id + ".db", database_bytes)
+                    with database.open("rb") as source:
+                        agy_publish_file(conversations, conversation_id + ".db", source)
                 except BaseException:
                     os.unlink("cs-carried.json", dir_fd=imported)
                     raise
