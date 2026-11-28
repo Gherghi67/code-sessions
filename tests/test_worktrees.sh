@@ -8293,6 +8293,23 @@ test_integrate_from_remote_fast_forwards_onto_the_pr_merge_commit() {
     assert_output_contains "$output" "integrated fix-auth $M -> $M" "summary line" || return 1
 }
 
+test_integrate_from_remote_uses_the_selected_remote_branch() {
+    integrate_remote_fixture myproj fix-auth > /dev/null
+    local base_dir="$CS_SESSIONS_ROOT/myproj" merge_commit branch output status=0
+    branch=$(git -C "$base_dir" symbolic-ref --short HEAD)
+    merge_commit=$(land_pr_on_origin "$base_dir" fix-auth)
+    git -C "$base_dir" remote add github "$TEST_TMPDIR/origin.git"
+    git -C "$base_dir" fetch -q github
+
+    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$merge_commit" --from-remote -- true 2>&1) || status=$?
+    assert_eq "1" "$status" "the default remote does not have the PR merge" || return 1
+    assert_output_contains "$output" "not reachable from origin/$branch" "names the checked ref" || return 1
+    status=0
+    output=$("$CS_BIN" myproj -integrate-feature fix-auth "$merge_commit" --from-remote --remote github -- true 2>&1) || status=$?
+    assert_eq "0" "$status" "the selected remote has the PR merge: $output" || return 1
+    assert_eq "$merge_commit" "$(git -C "$base_dir" rev-parse HEAD)" "lands the reviewed merge" || return 1
+}
+
 test_integrate_from_remote_after_a_local_integrate_still_lands() {
     # grok's inoperability case: base has a commit origin lacks, so a
     # whole-branch --ff-only would refuse forever. Merging the PR's landing
@@ -8400,6 +8417,7 @@ test_integrate_from_remote_squash_leaves_feature_tip_unintegrated() {
 }
 
 run_test test_integrate_from_remote_fast_forwards_onto_the_pr_merge_commit
+run_test test_integrate_from_remote_uses_the_selected_remote_branch
 run_test test_integrate_from_remote_after_a_local_integrate_still_lands
 run_test test_integrate_from_remote_skips_the_gate_with_ci_green_when_base_is_an_ancestor
 run_test test_integrate_from_remote_runs_the_gate_without_ci_green

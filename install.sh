@@ -2121,7 +2121,7 @@ CS_KNOWN_SHA256=(
 # runs it, so a payload file that does not
 # match is not the file that was released.
 CS_PAYLOAD_SHA256=(
-    "16487831fd475a8183e1d0acc91e83d6c5e2ec48755ff93d229698d8a753bdd1  bin/cs"
+    "c1cbff59952bc5ece7f4cc28eaa0cb62ec159fdaeb93654f6319abba0ab76d22  bin/cs"
     "daa73d86fbf428a84f5ef4c1f8fa355d6295c056dbc690eb2e433a8ff03f8437  bin/cs-secrets"
     "0ce7c3503334f7c65682ee8717c8c71e07fda2651bc3430e19fb42ad8fec3edd  bin/cs-codex-thread"
     "92fbf3b94c270ac607ea8796e826b95d7a062b25cbced9bf1004ff9516224775  bin/cs-statusline"
@@ -2148,7 +2148,7 @@ CS_PAYLOAD_SHA256=(
     "804d2c54095b2c4a475b8ea606f1286cd88191e183f9cf488997bb0592ad7214  skills/prose-hygiene/SKILL.md"
     "3b1de268dea9201b7d49b586b0da2c551ed3fcb1906c16e88d65759b1cbfa932  skills/rotate/SKILL.md"
     "60d31e44f63ef96e367eb75ae2e367f267fd42480752d645231f803181732bc9  skills/switch/SKILL.md"
-    "5179a1a0ab5ef8cdf86524ed48f6aa89eccabfc30956773eab5ded5f163164f8  skills/finish/SKILL.md"
+    "b281d72bd17d3ded1943bcd742a418f3b00c3fcd636afc077986934126566c9e  skills/finish/SKILL.md"
     "3b3d3cf069960d15cb81213c430e43482fc372c813470598d5371f03e2f5f5fa  skills/feature/SKILL.md"
     "7b7b64eee722dd9efdf43c3397ce8c13c0fbdb9c328811aa70b145a14e0ee877  skills/write-as-me/SKILL.md"
     "96a5cdb7d563d4360dd58f7ad91ce55dbbe5cde28d141d5e2aeb13ae9483b4ad  skills/checkpoint/SKILL.md"
@@ -2157,7 +2157,7 @@ CS_PAYLOAD_SHA256=(
     "d987b136ff545808fe7275da1c93a0e06cf1d53d010c957c3418e233251c8c82  skills/wrap/SKILL.md"
     "e6f68d4b71897174fb9aa19a2243147607b7afb282f0939572a379a46cc6d88d  skills/write-as-me/scripts/build-corpus.sh"
     "a8a14c22510b49f89557b401730875996064682af719a85322215b61d046b054  skills/write-as-me/scripts/corpus-check.sh"
-    "25986e04f3a62cdbc110f351dbbd226a10a9f4f537a39c47b16975c40202f70c  skills/finish/scripts/finish.sh"
+    "649966f0d57785df5ea2d24ba878b992ce571e5d31e46187f38354e809bf0696  skills/finish/scripts/finish.sh"
     "c62e0cec4a71db812b14f2a52711bd64b5045bca6044077b893bd9bbeb284e36  skills/finish/agents/openai.yaml"
     "930ca2e26b381100ebfd9a091f92df85e03517823d51512ff59d7a756c2f05e0  skills/switch/agents/openai.yaml"
     "5363e75503b9ffcbdf0d492cebc5125495fce0be4ebb604534b597b294296f28  skills/sweep/scripts/memory-index-guard.sh"

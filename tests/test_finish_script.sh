@@ -308,6 +308,28 @@ test_prepare_reports_a_merged_pr() {
     assert_file_contains "$TEST_TMPDIR/gh.argv" "headRefOid,headRepositoryOwner,isCrossRepository" "the spec's fields are requested" || return 1
 }
 
+test_prepare_finds_the_pr_on_the_publishing_remote() {
+    finish_fixture myproj fix-auth > /dev/null
+    local base="$CS_SESSIONS_ROOT/myproj" branch out
+    branch=$(git -C "$base" symbolic-ref --short HEAD)
+    git -C "$base" remote add github "git@github.com:publish-org/example-repo.git"
+    git -C "$base" config "branch.$branch.remote" github
+    stub_gh '[{"number":57,"state":"MERGED","url":"https://github.com/publish-org/example-repo/pull/57","mergeCommit":{"oid":"abc123"},"mergedAt":"2026-11-28T15:12:17Z","baseRefName":"main","headRefOid":"b2b2","headRepositoryOwner":{"login":"publish-org"},"isCrossRepository":false}]'
+
+    out=$(CLAUDE_SESSION_DIR="$base" CLAUDE_SESSION_NAME=myproj bash "$FINISH" prepare fix-auth 2>&1)
+    assert_eq "github" "$(key "$out" pr_remote)" "untracked feature falls back to the base's configured remote" || return 1
+    assert_eq "MERGED" "$(key "$out" pr_state)" "fork PR found: $out" || return 1
+    assert_eq "abc123" "$(key "$out" pr_merge_commit)" "capture uses the reviewed merge" || return 1
+    assert_file_contains "$TEST_TMPDIR/gh.argv" "pr list --repo publish-org/example-repo --head cs/fix-auth" "queries the fork" || return 1
+
+    git -C "$base" config "branch.$branch.remote" origin
+    git -C "$base" config branch.cs/fix-auth.remote origin
+    git -C "$base" config branch.cs/fix-auth.pushRemote github
+    out=$(CLAUDE_SESSION_DIR="$base" CLAUDE_SESSION_NAME=myproj bash "$FINISH" prepare fix-auth 2>&1)
+    assert_eq "github" "$(key "$out" pr_remote)" "feature pushRemote takes precedence over tracking" || return 1
+    assert_eq "MERGED" "$(key "$out" pr_state)" "fork PR found: $out" || return 1
+}
+
 test_prepare_reports_an_open_pr() {
     finish_fixture myproj fix-auth > /dev/null
     stub_gh '[{"number":3,"state":"OPEN","url":"https://github.com/example-org/example-repo/pull/3","mergeCommit":null,"mergedAt":null,"baseRefName":"main","headRefOid":"aaa","headRepositoryOwner":{"login":"example-org"},"isCrossRepository":false}]'
@@ -912,6 +934,7 @@ test_prepare_calls_a_merged_pr_without_a_merge_commit_unknown() {
 }
 
 run_test test_prepare_reports_a_merged_pr
+run_test test_prepare_finds_the_pr_on_the_publishing_remote
 run_test test_prepare_reports_the_landing_commits_checks
 run_test test_prepare_filters_a_cross_repository_pr_from_the_same_owner_login
 run_test test_prepare_filters_a_pr_whose_head_owner_is_another_account

@@ -46,10 +46,25 @@ finish_word() {  # dir name
     esac
 }
 
-# owner/repo when origin is GitHub (https, ssh, or scp-like); empty otherwise.
-github_repo() {  # dir
+# Prefer the feature's publishing config. An unpublished feature can still have
+# a PR from a separate checkout, so fall back to the base's tracking remote.
+finish_remote() {  # base_dir feature_branch
+    local remote base_branch
+    remote=$(git -C "$1" config --get "branch.$2.pushRemote" \
+        || git -C "$1" config --get remote.pushDefault \
+        || git -C "$1" config --get "branch.$2.remote" || true)
+    if [ -z "$remote" ] || [ "$remote" = "." ]; then
+        base_branch=$(git -C "$1" symbolic-ref -q --short HEAD || true)
+        remote=$(git -C "$1" config --get "branch.$base_branch.remote" || true)
+    fi
+    [ "$remote" != "." ] || remote=""
+    printf '%s\n' "${remote:-origin}"
+}
+
+# owner/repo for the selected remote's GitHub fetch URL.
+github_repo() {  # dir remote
     local url
-    url=$(git -C "$1" remote get-url origin 2>/dev/null) || return 0
+    url=$(git -C "$1" remote get-url -- "$2" 2>/dev/null) || return 0
     case "$url" in
         https://github.com/*|http://github.com/*|ssh://git@github.com/*|git@github.com:*) ;;
         *) return 0 ;;
@@ -108,13 +123,15 @@ landing_checks() {  # repo sha
 # PR state for a head branch, as pr_* lines. Three shapes only: none, a state
 # with its fields, or unknown with a reason. A gh failure is never "none".
 pr_lookup() {  # base_dir branch
-    local repo owner json n err
-    repo=$(github_repo "$1")
+    local remote repo owner json n err
+    remote=$(finish_remote "$1" "$2")
+    repo=$(github_repo "$1" "$remote")
     if [ -z "$repo" ]; then
         echo "pr_state: skipped"
-        echo "pr_reason: origin is not a GitHub remote"
+        echo "pr_reason: $remote is not a GitHub remote"
         return 0
     fi
+    echo "pr_remote: $remote"
     owner="${repo%%/*}"
     if ! command -v gh >/dev/null 2>&1; then
         echo "pr_state: unknown"
@@ -168,7 +185,7 @@ pr_lookup() {  # base_dir branch
         return 0
     fi
     # A fork's same-named branch is not this PR. GitHub logins are
-    # case-insensitive and origin's URL carries whatever case was typed.
+    # case-insensitive and the remote URL carries whatever case was typed.
     json=$(printf '%s' "$json" | jq -c --arg owner "$owner" \
         '[.[] | select((.headRepositoryOwner.login | ascii_downcase) == ($owner | ascii_downcase) and .isCrossRepository == false)]')
     n=$(printf '%s' "$json" | jq 'length')

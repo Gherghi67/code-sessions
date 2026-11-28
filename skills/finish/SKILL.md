@@ -140,15 +140,15 @@ what creates them and fold it into the gate: `-- sh -c 'npm ci && npm test'`.
    `feature_state_reason` verbatim, and go on.
 2. **PR state.** Read `pr_state`:
    - `none` — proceed with the local path.
-   - `MERGED` — the PR path (step 4). `pr_merge_commit` and `pr_base_ref`
-     are the inputs.
+   - `MERGED` — the PR path (step 4). `pr_remote`, `pr_merge_commit` and
+     `pr_base_ref` are the inputs.
    - `OPEN` — report `pr_url`. A local integrate now would land work whose
      PR is still open; ask the user (AskUserQuestion on Claude Code: integrate locally anyway /
      stop) and proceed only on an explicit yes.
    - `CLOSED` — report it as closed-unmerged; treat as `none`.
    - `unknown` — report `pr_reason` verbatim. Same question as OPEN
      before any local integrate. Never treat a gh failure as no PR.
-   - `skipped` — origin is not GitHub; say so, local path.
+   - `skipped` — the selected remote is not GitHub; say so, local path.
 3. **Local path.** Run, from the base session:
    `cs <base> -integrate-feature <task> <sha> -- <gate command words>`
    (`-- true` without `--gate`). cs merges base HEAD and `<sha>` in a
@@ -157,22 +157,22 @@ what creates them and fold it into the gate: `-- sh -c 'npm ci && npm test'`.
    message names the next command. The skill never runs `git merge` against
    a cs worktree and never runs gates in a live tree. Two outcomes:
    `integrated <task> <sha> -> <result>` or `already-integrated <task> <sha>`.
-4. **PR path.** `git fetch origin`. Confirm `base_branch` equals
+4. **PR path.** Run `git fetch -- "$pr_remote"`. Confirm `base_branch` equals
    `pr_base_ref`; if not, stop and say which branch to check out. Then
-   `cs <base> -integrate-feature <task> <pr_merge_commit> --from-remote -- <gate command words>`.
+   `cs <base> -integrate-feature <task> <pr_merge_commit> --from-remote --remote <pr_remote> -- <gate command words>`.
    Without `--gate` the gate words are `-- true` and nothing below about
    `--ci-green` applies. With it, add `--ci-green` after `--from-remote` only when `prepare` reported
    `pr_checks: success`; with `failure`, `pending`, `none` (no checks ran,
    or every one of them was skipped), `unknown` (its `pr_checks_reason`
    says why) or no line, leave it off and say in the
    report why the gate ran. `pr_checks` describes the landing commit
-   (`pr_merge_commit`) itself, the check runs and statuses origin recorded
+   (`pr_merge_commit`) itself, the check runs and statuses GitHub recorded
    on it, not the PR head's: a merge commit that took newer base changes is
    a tree the head's checks never ran on. The same temporary detached
-   worktree and fast-forward apply. When the base has nothing origin lacks
+   worktree and fast-forward apply. When the base has no local-only commits
    this fast-forwards onto the PR's landing commit and makes no new commit,
    and with `--ci-green` cs skips the gate (the report says `gate skipped`:
-   that commit's checks passed on origin and there is nothing local to
+   that commit's checks passed on the remote and there is nothing local to
    test); when the base already carries a local integrate, cs makes one
    merge commit joining the two histories, a tree those checks never saw,
    and the gate runs on it.
