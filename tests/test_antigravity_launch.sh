@@ -4060,6 +4060,59 @@ test_antigravity_reopen_carries_the_newer_codex_conversation() {
         "$dir/.cs/timeline.jsonl" >/dev/null || { echo "  FAIL: first carry-over records lineage with empty from"; return 1; }
 }
 
+_agy_native_project() {
+    local dir="$HOME/.gemini/config/projects"
+    # Real agy initializes its state below a user-owned home. The Linux
+    # test image uses umask 002, so make that fixture explicit.
+    mkdir -p "$dir" "$HOME/.gemini/antigravity-cli" || return 1
+    chmod go-w "$HOME" "$HOME/.gemini" "$HOME/.gemini/antigravity-cli" || return 1
+    printf '%s\n' '{"id":"default-cli-project"}' > "$dir/default-cli-project.json"
+}
+
+test_antigravity_native_carry_opens_without_a_prompt_and_binds_once() {
+    local output dir old_id codex_id new_id other_id
+    old_id=11111111-1111-4111-8111-111111111111
+    codex_id=55555555-5555-4555-8555-555555555555
+    other_id=22222222-2222-4222-8222-222222222222
+    AGY_NEW_ID="$old_id" "$CS_BIN" native-carry --engine antigravity </dev/null || return 1
+    dir=$(_session_dir native-carry)
+    _agy_write_codex_source "$dir" "$codex_id"
+    _agy_native_project || return 1
+    : > "$AGY_HOOK_OUT"
+
+    output=$(AGY_VERSION=1.5.19 AGY_BEFORE_RESUME="$other_id" CODEX_HOME="$TEST_TMPDIR/codex-home" CS_ASSUME_TTY=1 \
+        "$CS_BIN" native-carry --engine antigravity <<< "y" 2>&1) || { echo "$output"; return 1; }
+    new_id=$(sed -n '2p' "$AGY_ARGV")
+    assert_file_contains "$AGY_ARGV" '^--conversation$' "agy resumes the imported ID" || { echo "$output"; return 1; }
+    assert_file_not_contains "$AGY_ARGV" '^--prompt-interactive$' "no startup prompt" || return 1
+    assert_file_exists "$HOME/.gemini/antigravity-cli/conversations/$new_id.db" "native file is ready" || return 1
+    assert_output_contains "$output" 'visible when Antigravity opens' "launch explains native display" || return 1
+    assert_file_not_contains "$AGY_HOOK_OUT" 'JADE-WOLF' "hooks do not inject existing history" || return 1
+    assert_eq "$new_id" "$(_binding native-carry)" "first typed turn binds the imported ID" || return 1
+    assert_file_not_contains "$dir/.cs/timeline.jsonl" "$other_id" "an unrelated invocation cannot bind first" || return 1
+    assert_file_contains "$dir/.cs/timeline.jsonl" "\"carried_from\":\"codex:$codex_id\"" "carry records its lineage"
+}
+
+test_antigravity_native_carry_keeps_an_idle_encrypted_open_in_the_vault() {
+    local output dir old_id claude_id new_id
+    old_id=11111111-1111-4111-8111-111111111111
+    claude_id=33333333-3333-4333-8333-333333333333
+    AGY_NEW_ID="$old_id" "$CS_BIN" native-vault --engine antigravity </dev/null || return 1
+    dir=$(_session_dir native-vault)
+    _vault_session native-vault
+    _agy_write_claude_source "$dir" "$claude_id" "$dir/.cs/claude-config/projects"
+    _agy_native_project || return 1
+
+    output=$(AGY_VERSION=1.5.19 AGY_NO_TURN=1 CS_ASSUME_TTY=1 \
+        "$CS_BIN" native-vault --engine antigravity <<< "y" 2>&1) || { echo "$output"; return 1; }
+    new_id=$(sed -n '2p' "$AGY_ARGV")
+    assert_file_exists "$VAULT_HOME/.gemini/antigravity-cli/conversations/$new_id.db" "native history is inside the vault" || return 1
+    assert_file_contains "$VAULT_HOME/.gemini/antigravity-cli/brain/$new_id/cs-carried.json" "COPPER-OWL" "the imported prefix stays in the vault" || return 1
+    assert_not_exists "$HOME/.gemini/antigravity-cli/conversations/$new_id.db" "no shared native history" || return 1
+    assert_eq "$old_id" "$(_binding native-vault)" "an idle open keeps the earlier binding" || return 1
+    assert_output_contains "$output" "--resume-conversation $new_id" "the saved native ID can be resumed"
+}
+
 test_antigravity_carries_only_existing_codex_history_from_its_vault() {
     local output dir codex_id vault_home shared_home
     codex_id=55555555-5555-4555-8555-555555555556
@@ -4523,6 +4576,8 @@ run_test test_doctor_warns_when_agy_is_missing_despite_an_installed_status_line
 run_test test_doctor_reports_the_antigravity_status_line
 run_test test_antigravity_reopen_carries_the_newer_claude_conversation
 run_test test_antigravity_reopen_carries_the_newer_codex_conversation
+run_test test_antigravity_native_carry_opens_without_a_prompt_and_binds_once
+run_test test_antigravity_native_carry_keeps_an_idle_encrypted_open_in_the_vault
 run_test test_antigravity_carries_only_existing_codex_history_from_its_vault
 run_test test_antigravity_reopen_e_n_and_esc_do_not_carry
 run_test test_antigravity_carry_over_guards_no_turn_missing_hook_and_subagent

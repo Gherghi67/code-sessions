@@ -27212,6 +27212,26 @@ _antigravity_carry_sha256() {  # file
     python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1" 2>/dev/null
 }
 
+# Only the exact version whose private conversation schema we exercised gets
+# native rows. The existing hook payload remains available for other versions
+# and when the native store cannot safely accept a new conversation.
+_antigravity_seed_native_carry() {  # agy_bin, file, shared_home, native_home, session_dir, run_dir, source
+    local agy_bin="$1" run_dir="$6" id helper version
+    version=$("$agy_bin" --version 2>&1) && [ "$version" = 1.5.19 ] || return 1
+    _antigravity_flags_listed "$agy_bin" --conversation || return 1
+    helper=$(_codex_thread_helper) && id=$(_alloc_uuid) && _is_uuid "$id" || return 1
+    if (umask 077; set -C
+        printf '%s\n' "$7" > "$run_dir/carry-source" &&
+        printf '%s\n' "$id" > "$run_dir/resume-conversation") &&
+        python3 -I "$helper" --seed-antigravity "$2" --shared-home "$3" --antigravity-home "$4" \
+            --cwd "$5" --session-id "$id" >/dev/null; then
+        printf '%s\n' "$id"
+        return 0
+    fi
+    rm -f "$run_dir/resume-conversation" "$run_dir/carry-source"
+    return 1
+}
+
 # Offered when the session's newer conversation is Claude's or Codex's
 # (lib/47-transplant.sh). The conversation is converted before the question, so
 # an empty or unreadable one is never offered: the latter is named in one dim
@@ -27300,7 +27320,7 @@ _launch_antigravity_bound() {  # session_name, session_dir, is_new, force, merge
     local binding_file recorded reopen response="" actor run_dir=""
     local pending_handoff rotation_handoff="" rotation_origin="" prompt="" receipt_dir
     local requested="${_cs_agy_resume_id:-}"
-    local transplant_from="" transplant_id="" transplant_size="" transplant_file="" carry=""
+    local transplant_from="" transplant_id="" transplant_size="" transplant_file="" carry="" native_carry=""
     local -a reopen_args=() prompt_args=()
 
     [ -d "$session_dir" ] || {
@@ -27587,7 +27607,14 @@ $prompt"
         if [ -n "$carry" ]; then
             local carry_ok="" carry_digest=""
             if [ -n "$hooked" ] && [ -f "$transplant_file" ] && [ ! -L "$transplant_file" ]; then
-                if [ -n "$vault_home" ]; then
+                if native_carry=$(_antigravity_seed_native_carry "$agy_bin" "$transplant_file" \
+                    "$shared_home" "${vault_home:-$shared_home}" "$session_dir" "$run_dir" \
+                    "$transplant_from:$transplant_id" 2>/dev/null); then
+                    carry_ok=1
+                    reopen="$native_carry"
+                    reopen_args=(--conversation "$native_carry")
+                    rm -f "$transplant_file" && transplant_file=""
+                elif [ -n "$vault_home" ]; then
                     # Encrypted session: keep carry plaintext inside the vault,
                     # pinned by its SHA-256 digest in the protected run dir.
                     local vault_carry="${vault_home%/*}/.cs-carry-$CS_RUN_ID.json"
@@ -27771,8 +27798,10 @@ $prompt"
         printf '%s\n' "Antigravity via cs: session context is on ($rule_shown), $reopens. Rotate with /cs:rotate, then /exit and cs $session_name --from-handoff. A conversation started with /clear or /new gets no cs mail until you reopen the session."
     fi
     if [ -n "$carry" ]; then
-        printf '%bCarrying over the %s conversation:%b %s %b(%s) — loads on your first prompt%b\n' \
-            "$DIM" "$(_transplant_label "$transplant_from")" "$NC" "${transplant_id:0:8}" "$DIM" "$transplant_size" "$NC"
+        local carry_display="loads on your first prompt"
+        [ -z "$native_carry" ] || carry_display="visible when Antigravity opens"
+        printf '%bCarrying over the %s conversation:%b %s %b(%s) — %s%b\n' \
+            "$DIM" "$(_transplant_label "$transplant_from")" "$NC" "${transplant_id:0:8}" "$DIM" "$transplant_size" "$carry_display" "$NC"
         [ -z "$recorded" ] \
             || printf '%bThe earlier Antigravity conversation stays. To return to it:%b cs %s --resume-conversation %s\n' \
                 "$DIM" "$NC" "$session_name" "$recorded"
@@ -27810,7 +27839,11 @@ $prompt"
     fi
     if [ -n "$carry" ] && [ -n "$run_dir" ] && [ ! -e "$run_dir/bound" ] && [ ! -L "$run_dir/bound" ]; then
         _cs_run_skip_engine_record=1
-        warn "cs saw no turn start in this run, so the carried-over conversation was not loaded and the Antigravity binding is unchanged."
+        if [ -n "$native_carry" ]; then
+            warn "The carried conversation is saved, but cs saw no turn start. To resume it: cs $session_name --engine antigravity --resume-conversation $native_carry"
+        else
+            warn "cs saw no turn start in this run, so the carried-over conversation was not loaded and the Antigravity binding is unchanged."
+        fi
     fi
     # The hook marks the run bound at its first model call. Without the mark
     # the kickoff may not have arrived; it is not sent again either way. Any
@@ -28005,7 +28038,8 @@ _antigravity_hook_session_start() {  # payload
     _antigravity_hook_typed || return 0
     run_dir=$(_antigravity_run_dir) && _antigravity_run_dir_ok "$run_dir" || return 0
     if [ ! -e "$run_dir/bound" ] && [ ! -L "$run_dir/bound" ]; then
-        if _antigravity_carry_pending "$run_dir" && cs_run_lease_owned "$CS_SESSION_DIR/.cs"; then
+        if _antigravity_carry_pending "$run_dir" && ! _antigravity_native_carry_pending "$run_dir" \
+            && cs_run_lease_owned "$CS_SESSION_DIR/.cs"; then
             ( umask 077; set -C; printf '%s\n' "$AGY_HOOK_ID" > "$run_dir/carry-conversation" ) 2>/dev/null || true
         fi
         return 0
@@ -28073,7 +28107,15 @@ _antigravity_hook_pre_invocation() {  # payload
 # Whether a staged carry-over payload is waiting for the run's first typed turn.
 _antigravity_carry_pending() {  # run_dir
     [ -n "$1" ] && { [ -f "$1/carry.json" ] && [ ! -L "$1/carry.json" ] \
-        || { [ -f "$1/carry-digest" ] && [ ! -L "$1/carry-digest" ]; }; }
+        || { [ -f "$1/carry-digest" ] && [ ! -L "$1/carry-digest" ]; } \
+        || _antigravity_native_carry_pending "$1"; }
+}
+
+# Native carry uses the explicit resume guard. An invocation from another
+# conversation cannot bind the run or receive its mail while that guard is up.
+_antigravity_native_carry_pending() {  # run_dir
+    [ -f "$1/resume-conversation" ] && [ ! -L "$1/resume-conversation" ] \
+        && [ -f "$1/carry-source" ] && [ ! -L "$1/carry-source" ]
 }
 
 # The vault file can change during the hook. Hash and return the same bytes
@@ -28103,6 +28145,7 @@ _antigravity_carry_load() {  # run_dir
         claude:*|codex:*) _is_uuid "${carried_from#*:}" || return 1 ;;
         *) return 1 ;;
     esac
+    _antigravity_native_carry_pending "$run_dir" && return 0
     if [ -f "$run_dir/carry-digest" ] && [ ! -L "$run_dir/carry-digest" ]; then
         IFS= read -r expected < "$run_dir/carry-digest" \
             && [ -n "$expected" ] && [ -n "${_cs_private_pin_dir:-}" ] || return 1
@@ -28148,7 +28191,7 @@ _antigravity_hook_bind() {  # session_dir, conversation_id, run_dir
             _antigravity_run_mark "$run_dir/seen-$id"
             return 0
         fi
-        if _antigravity_carry_pending "$run_dir"; then
+        if _antigravity_carry_pending "$run_dir" && ! _antigravity_native_carry_pending "$run_dir"; then
             [ "$AGY_HOOK_INVOCATION" = 0 ] && _antigravity_hook_typed || return 0
             # A resumed conversation fires no SessionStart. The first typed
             # turn decides the carry, even when other hooks inserted steps.
@@ -28195,9 +28238,9 @@ _antigravity_hook_bind() {  # session_dir, conversation_id, run_dir
             _cs_set_local_state_unlocked "$session_dir/.cs/local/state" engine antigravity || return 1
         fi
     fi
-    if [ -n "$carry_payload" ]; then
+    if [ "$reason" = transplant ]; then
         _antigravity_carry_discard "$run_dir" || return 1
-        printf '%s\n' "$carry_payload" >&3
+        [ -z "$carry_payload" ] || printf '%s\n' "$carry_payload" >&3
     fi
     # Both log lines go to .cs/local, or into the vault for a run the launch
     # ran on the vault home (_antigravity_log_dir); a .cs/private that came

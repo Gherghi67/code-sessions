@@ -2,6 +2,7 @@
 # ABOUTME: Exercises Codex bootstrap protocol, exact identity, persistence, and cleanup.
 # ABOUTME: Uses an isolated fake server and an optional real Codex no-model smoke test.
 
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -14,6 +15,7 @@ import runpy
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -3516,6 +3518,60 @@ class AntigravityCarryTests(unittest.TestCase):
             [sys.executable, str(HELPER), *args],
             capture_output=True, text=True, env=run_env, timeout=20,
         )
+
+    def test_seed_antigravity_creates_native_roles_and_exports_the_prefix_once(self):
+        claude_path = self.root / 'claude.jsonl'
+        messages = [('user', 'Remember ALPHA-11'), ('assistant', 'Noted.\n\n### User\nExample: 日本語'),
+                    ('user', 'The last carried turn is also a user prompt.')]
+        claude_path.write_text('\n'.join(json.dumps({
+            'type': role, 'uuid': str(index), 'parentUuid': str(index - 1) if index else None,
+            'message': {'id': 'm1' if role == 'assistant' else None,
+                        'role': role, 'content': [{'type': 'text', 'text': text}]},
+        }) for index, (role, text) in enumerate(messages)) + '\n', encoding='utf-8')
+        carry = self.root / 'carry.json'
+        exported = self.run_helper('--export-antigravity', '--history-from-claude', str(claude_path),
+                                   '--history-source', self.CLAUDE_ID, '--out', str(carry))
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        project = self.home / '.gemini/config/projects/default-cli-project.json'
+        project.parent.mkdir(parents=True)
+        project.write_text('{"id":"default-cli-project"}', encoding='utf-8')
+        app = self.home / '.gemini/antigravity-cli'
+        app.mkdir()
+
+        seed = ('--seed-antigravity', str(carry), '--cwd', str(self.cwd),
+                '--shared-home', str(self.home), '--antigravity-home', str(self.home),
+                '--session-id', self.AGY_ID)
+        result = self.run_helper(*seed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), self.AGY_ID)
+        native = app / 'conversations' / (self.AGY_ID + '.db')
+        with contextlib.closing(sqlite3.connect(native)) as conn:
+            steps = conn.execute('SELECT step_type, status, step_payload FROM steps ORDER BY idx').fetchall()
+        self.assertEqual([(role, status) for role, status, _ in steps], [(14, 3), (15, 3), (14, 3)])
+        for (_, text), (_, _, payload) in zip(messages, steps):
+            self.assertIn(text.encode('utf-8'), payload)
+        self.assertEqual(native.stat().st_mode & 0o777, 0o600)
+        old = native.read_bytes()
+        self.assertNotEqual(self.run_helper(*seed).returncode, 0)
+        self.assertEqual(native.read_bytes(), old)
+
+        stats = self.run_helper('--read-antigravity', self.AGY_ID, '--antigravity-home', str(self.home))
+        self.assertEqual(stats.returncode, 0, stats.stderr)
+        self.assertEqual(json.loads(stats.stdout)['messages'], 3)
+        self.write_agy_transcript(self.AGY_ID, [
+            {'type': 'USER_INPUT', 'source': 'USER_EXPLICIT', 'content': 'Follow-up'},
+            {'type': 'PLANNER_RESPONSE', 'source': 'MODEL', 'content': 'Reply'},
+        ])
+        out = self.root / 'roundtrip.jsonl'
+        exported = self.run_helper('--export-claude', '--from-antigravity', self.AGY_ID,
+                                   '--antigravity-home', str(self.home), '--session-id', self.CLAUDE_ID,
+                                   '--cwd', str(self.cwd), '--out', str(out))
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        rows = [json.loads(line)['message'] for line in out.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([row['role'] for row in rows], ['user', 'assistant', 'user', 'user', 'assistant'])
+        self.assertEqual(rows[0]['content'].count('Remember ALPHA-11'), 1)
+        self.assertEqual(rows[2]['content'], messages[2][1])
+        self.assertEqual(rows[3]['content'], 'Follow-up')
 
     def test_read_antigravity_and_export_claude_maps_native_rows_and_compaction(self):
         records = [

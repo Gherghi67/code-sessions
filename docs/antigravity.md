@@ -253,24 +253,27 @@ resumes an earlier Antigravity conversation when one is bound, `n` starts fresh;
 Codex after an Antigravity run offers Antigravity's newer conversation in the
 same menu (a legacy `latest` binding is skipped).
 
-- **Into Antigravity (Claude / Codex → Antigravity):** `cs-codex-thread`
-  converts the source conversation into `injectSteps` (`systemMessage` chunks
-  bounded to 32,000 UTF-8 bytes each, below `agy`'s 48 KiB per-step truncation
-  measured on `agy` 1.5.17). `agy` opens fresh at an idle composer with zero
-  extra model calls. When you send your first prompt in the new conversation,
-  cs's `SessionStart` hook identifies it and `PreInvocation`
-  binds the new conversation with reason `transplant` (and `carried_from`),
-  injects the carried chunks once, and removes the staged payload. Those steps
-  persist in `agy`'s trajectory across subsequent `--conversation` resumes.
-  Exiting before sending a prompt preserves the source engine and earlier
-  Antigravity binding. Sending your first prompt in a conversation opened with
-  `/resume` cancels the carry for that launch. A direct `-finish` open gives
-  its kickoff priority and skips the carry offer. In an encrypted session, the
-  staged payload stays inside `.cs/private/`. cs keeps its SHA-256 digest in
-  the protected run directory and verifies the digest before injecting.
+- **Into Antigravity (Claude / Codex → Antigravity):** On agy 1.5.19 with an
+  initialized CLI project, cs opens a new conversation with the carried user
+  and assistant messages already in the scrollback. You can read them before
+  sending a prompt. Tool calls and results are carried as text. Opening the
+  conversation sends no model request.
+  If the installed version or storage can't use native replay, agy opens an
+  idle composer and cs injects the history once on your first prompt. The
+  fallback uses system-message chunks bounded to 32,000 UTF-8 bytes.
+  Your first prompt binds the new conversation as a transplant. Exiting before
+  sending a prompt preserves the earlier binding and prints the resume command
+  if a native conversation was saved. A native carry binds only when the
+  imported conversation reaches the model. With fallback carry, sending the
+  first prompt in a different conversation selected with `/resume` cancels
+  the carry for that launch.
+  A direct `-finish` open gives its kickoff priority. In an encrypted session,
+  native history and fallback payloads stay in the vault. The fallback payload
+  is checked against its SHA-256 digest before injection.
 - **Out of Antigravity (Antigravity → Claude / Codex):** `cs-codex-thread`
-  reads `transcript_full.jsonl` from `agy`'s brain directory (or from the vault
-  home in an encrypted session) without following symlinks. User prompts,
+  reads the imported prefix and `transcript_full.jsonl` from `agy`'s brain
+  directory (or from the vault home in an encrypted session) without following
+  symlinks. User prompts,
   assistant replies, tool calls (`run_command` mapped to native `Bash` /
   `CommandExecution` rows, other tools to `mcp__antigravity__*` /
   `McpToolCall` with server `antigravity`), clipped tool outputs, shell exit

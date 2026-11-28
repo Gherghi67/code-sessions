@@ -4,6 +4,11 @@ All notable changes to cs are documented here. Release notes are also available 
 
 <!-- New entries group changes under Keep-a-Changelog headings (Added / Changed / Removed / Fixes / Docs), or Features / Performance where those fit the release. -->
 
+## Unreleased
+
+### Features
+- Conversations carried from Claude or Codex appear in Antigravity's scrollback on open with agy 1.5.19. When native replay is unavailable, the history still reaches the model on the first prompt.
+
 ## 2026.11.8
 
 ### Features
