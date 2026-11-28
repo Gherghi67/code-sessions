@@ -46,28 +46,31 @@ finish_word() {  # dir name
     esac
 }
 
-# Prefer the feature's publishing config. An unpublished feature can still have
-# a PR from a separate checkout, so fall back to the base's tracking remote.
-finish_remote() {  # base_dir feature_branch
+finish_push_candidate() {  # dir remote
+    local url
+    [ -n "$2" ] && [ "$2" != "." ] || return 1
+    url=$(git -C "$1" remote get-url --push --all -- "$2" 2>/dev/null) && [ -n "$url" ] || return 1
+    printf '%s\n%s\n' "$2" "$url"
+}
+
+# Prefer the feature's effective publishing config. A PR can also be published
+# from a separate checkout, so fall back to the base's tracking remote.
+finish_remote() {  # base_dir feature_dir feature_branch
     local remote base_branch
-    if remote=$(git -C "$1" config --get "branch.$2.pushRemote"); then
-        if [ -n "$remote" ] && git -C "$1" remote get-url --push -- "$remote" >/dev/null 2>&1; then
-            printf '%s\n' "$remote"
-            return 0
-        fi
+    if remote=$(git -C "$2" config --get "branch.$3.pushRemote"); then
+        finish_push_candidate "$2" "$remote" && return 0
         printf 'feature pushRemote does not resolve: %s\n' "${remote:-(empty)}" >&2
         return 1
     fi
 
+    for remote in "$(git -C "$2" config --get remote.pushDefault || true)" \
+        "$(git -C "$2" config --get "branch.$3.remote" || true)"; do
+        finish_push_candidate "$2" "$remote" && return 0
+    done
     base_branch=$(git -C "$1" symbolic-ref -q --short HEAD || true)
-    for remote in "$(git -C "$1" config --get remote.pushDefault || true)" \
-        "$(git -C "$1" config --get "branch.$2.remote" || true)" \
-        "$(git -C "$1" config --get "branch.$base_branch.remote" || true)" origin; do
-        [ -n "$remote" ] && [ "$remote" != "." ] || continue
-        if git -C "$1" remote get-url --push -- "$remote" >/dev/null 2>&1; then
-            printf '%s\n' "$remote"
-            return 0
-        fi
+    for remote in "$(git -C "$1" config --get "branch.$base_branch.remote" || true)" origin; do
+        finish_push_candidate "$2" "$remote" && return 0
+        finish_push_candidate "$1" "$remote" && return 0
     done
     echo "no configured publishing remote resolved (including origin)" >&2
     return 1
@@ -150,15 +153,16 @@ landing_checks() {  # repo sha
 
 # PR state for a head branch, as pr_* lines. Three shapes only: none, a state
 # with its fields, or unknown with a reason. A gh failure is never "none".
-pr_lookup() {  # base_dir branch
-    local remote push_url repo fetch_source owner json n err
-    if ! remote=$(finish_remote "$1" "$2" 2>&1); then
+pr_lookup() {  # base_dir feature_dir branch
+    local publishing remote push_url repo fetch_source owner json n err branch="$3"
+    if ! publishing=$(finish_remote "$@" 2>&1); then
         echo "pr_state: unknown"
-        echo "pr_reason: $remote"
+        echo "pr_reason: $publishing"
         return 0
     fi
-    if ! push_url=$(git -C "$1" remote get-url --push --all -- "$remote" 2>/dev/null) \
-        || [ -z "$push_url" ] || [[ "$push_url" == *$'\n'* ]]; then
+    remote="${publishing%%$'\n'*}"
+    push_url="${publishing#*$'\n'}"
+    if [[ "$push_url" == *$'\n'* ]]; then
         echo "pr_state: unknown"
         echo "pr_reason: $remote must have one effective push URL"
         return 0
@@ -187,7 +191,7 @@ pr_lookup() {  # base_dir branch
     fi
     err=$(mktemp "${TMPDIR:-/tmp}/finish-gh.XXXXXX")
     local gh_status=0
-    json=$(gh_timed pr list --repo "$repo" --head "$2" --state all --limit 100 \
+    json=$(gh_timed pr list --repo "$repo" --head "$branch" --state all --limit 100 \
             --json number,state,url,mergeCommit,mergedAt,baseRefName,headRefOid,headRepositoryOwner,isCrossRepository 2>"$err") \
         || gh_status=$?
     if [ "$gh_status" != 0 ]; then
@@ -211,7 +215,7 @@ pr_lookup() {  # base_dir branch
     # to guess.
     if [ "$(printf '%s' "$json" | jq '[.[] | select(.headRepositoryOwner == null)] | length')" != 0 ]; then
         echo "pr_state: unknown"
-        echo "pr_reason: a PR on $2 has no head repository (deleted fork?); inspect it on GitHub"
+        echo "pr_reason: a PR on $branch has no head repository (deleted fork?); inspect it on GitHub"
         return 0
     fi
     # Every field the filter and the selection policy read must be present and
@@ -249,7 +253,7 @@ pr_lookup() {  # base_dir branch
     n_merged=$(printf '%s' "$json" | jq '[.[] | select(.state == "MERGED")] | length')
     if [ "$n_open" -gt 1 ] || { [ "$n_open" -gt 0 ] && [ "$n_merged" -gt 0 ]; }; then
         echo "pr_state: unknown"
-        echo "pr_reason: ambiguous — $(printf '%s' "$json" | jq -r '[.[] | "#\(.number) \(.state)"] | join(", ")') all have head $2; pick one on GitHub"
+        echo "pr_reason: ambiguous — $(printf '%s' "$json" | jq -r '[.[] | "#\(.number) \(.state)"] | join(", ")') all have head $branch; pick one on GitHub"
         return 0
     fi
     local merged open
@@ -377,7 +381,7 @@ cmd_prepare() {  # [feature]
     echo "sha: $(git -C "$wt" rev-parse HEAD)"
     dirt_lines "$wt"
     readiness_lines "$session_name" "$task"
-    pr_lookup "$session_dir" "cs/$task"
+    pr_lookup "$session_dir" "$wt" "$head_branch"
 }
 
 # Whether the content of a branch that is not an ancestor of the base landed
@@ -454,7 +458,7 @@ cmd_report() {  # base task sha
     n_after=$(git -C "$wt" rev-list --count "$sha..HEAD" 2>/dev/null || echo 0)
     echo "not_integrated: $n_after"
     dirt_lines "$wt"
-    pr_lookup "$session_dir" "cs/$task"
+    pr_lookup "$session_dir" "$wt" "$head_branch"
     # What the retire entry will do with this worktree. It removes the
     # worktree and branch and never merges, so a tip the base does not have
     # is another /finish first. A branch that is not an ancestor (a squash or
