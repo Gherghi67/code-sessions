@@ -1935,9 +1935,13 @@ def seed_antigravity(args):
         prefix = json.dumps({"id": conversation_id, "messages": messages}, ensure_ascii=False).encode("utf-8")
         native_home = Path(args.antigravity_home)
         if args.antigravity_vault_id:
-            vault = stack.enter_context(agy_private_directory(native_home.parent))
+            # The vault parent can inherit the mount's umask. Pin its
+            # identity here and require a private native home below it.
+            vault = os.open(native_home.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, vault)
             info = os.fstat(vault)
-            if args.antigravity_vault_id != "{}-{}".format(info.st_dev, info.st_ino):
+            if (info.st_uid != os.getuid()
+                    or args.antigravity_vault_id != "{}-{}".format(info.st_dev, info.st_ino)):
                 raise BootstrapError("Antigravity carry vault changed before publication")
             directory = stack.enter_context(agy_private_directory(native_home.name, parent=vault))
         else:

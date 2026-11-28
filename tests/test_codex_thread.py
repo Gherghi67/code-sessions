@@ -3498,7 +3498,8 @@ class AntigravityCarryTests(unittest.TestCase):
         self.home = self.root / 'home'
         self.cwd = self.root / 'work'
         self.codex_home = self.root / 'codex'
-        self.home.mkdir()
+        self.home.mkdir(mode=0o700)
+        (self.home / '.gemini').mkdir(mode=0o700)
         self.cwd.mkdir()
         self.codex_home.mkdir()
 
@@ -3543,7 +3544,7 @@ class AntigravityCarryTests(unittest.TestCase):
         project.parent.mkdir(parents=True)
         project.write_text('{"id":"default-cli-project"}', encoding='utf-8')
         app = self.home / '.gemini/antigravity-cli'
-        app.mkdir()
+        app.mkdir(mode=0o700)
 
         seed = ('--seed-antigravity', str(carry), '--cwd', str(self.cwd),
                 '--shared-home', str(self.home), '--antigravity-home', str(self.home),
@@ -3594,6 +3595,35 @@ class AntigravityCarryTests(unittest.TestCase):
         self.assertEqual(rows[1]['content'], [{'type': 'text', 'text': messages[1][1]}])
         self.assertEqual(rows[2]['content'], messages[2][1])
         self.assertEqual(rows[3]['content'], 'Follow-up')
+
+    def test_seed_antigravity_accepts_a_pinned_vault_with_a_private_native_home(self):
+        carry = self.root / 'carry.json'
+        carry.write_text(json.dumps({'messages': 1, 'native_messages': [['user', 'Earlier']]}),
+                         encoding='utf-8')
+        project = self.home / '.gemini/config/projects/default-cli-project.json'
+        project.parent.mkdir(parents=True)
+        project.write_text('{"id":"default-cli-project"}', encoding='utf-8')
+        vault = self.root / 'vault'
+        vault.mkdir()
+        vault.chmod(0o775)
+        native_home = vault / 'antigravity-home'
+        native_home.mkdir(mode=0o700)
+        (native_home / '.gemini').mkdir(mode=0o700)
+        identity = vault.stat()
+
+        seed = ('--seed-antigravity', str(carry), '--cwd', str(self.cwd),
+                '--shared-home', str(self.home), '--antigravity-home', str(native_home),
+                '--antigravity-vault-id', f'{identity.st_dev}-{identity.st_ino}',
+                '--session-id', self.AGY_ID)
+        native_home.chmod(0o775)
+        refused = self.run_helper(*seed)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn('storage directory has unsafe permissions', refused.stderr)
+        native_home.chmod(0o700)
+
+        result = self.run_helper(*seed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((native_home / '.gemini/antigravity-cli/conversations' / (self.AGY_ID + '.db')).is_file())
 
     def test_seed_antigravity_refuses_oversized_or_nonregular_project_metadata(self):
         carry = self.root / 'carry.json'
