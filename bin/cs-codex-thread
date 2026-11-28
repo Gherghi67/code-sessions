@@ -1504,6 +1504,13 @@ def open_antigravity_transcript(home, conversation_id):
                                    (".system_generated", "logs", "transcript_full.jsonl"))
 
 
+def antigravity_message_rows_valid(messages):
+    return isinstance(messages, list) and all(
+        isinstance(row, list) and len(row) == 2 and row[0] in ("user", "assistant")
+        and isinstance(row[1], str) for row in messages
+    )
+
+
 def antigravity_native_prefix(home, conversation_id):
     try:
         with antigravity_native_file(home, conversation_id, ("cs-carried.json",)) as handle:
@@ -1513,9 +1520,7 @@ def antigravity_native_prefix(home, conversation_id):
     if not isinstance(data, dict) or data.get("id") != conversation_id:
         return []
     messages = data.get("messages")
-    if not isinstance(messages, list) or any(
-            not isinstance(row, list) or len(row) != 2 or row[0] not in ("user", "assistant")
-            or not isinstance(row[1], str) for row in messages):
+    if not antigravity_message_rows_valid(messages):
         return []
     return messages
 
@@ -1738,7 +1743,7 @@ def antigravity_carry_chunks(messages, note, chunk_bytes=AGY_STEP_CHUNK_BYTES):
 
 
 def export_antigravity(args):
-    """Write a Claude or Codex conversation as injectSteps JSON for Antigravity's first PreInvocation."""
+    """Stage role/text rows for native replay and injectSteps for fallback."""
     if args.history_from_claude is not None:
         source_engine = "claude"
         source_id = args.history_source or Path(args.history_from_claude).stem
@@ -1754,6 +1759,7 @@ def export_antigravity(args):
             "source": "{}:{}".format(source_engine, source_id),
             "messages": len(messages),
             "characters": sum(len(m["text"]) for m in messages),
+            "native_messages": [[m["role"], m["text"]] for m in messages],
             "steps": steps,
         }
         write_private(
@@ -1876,13 +1882,12 @@ def seed_antigravity(args):
             raise BootstrapError("Antigravity carry payload is unavailable")
         try:
             data = json.load(handle)
-            parts = [antigravity_carried_system_part(step["systemMessage"]["systemMessage"])
-                     for step in data["steps"]]
+            messages = data["native_messages"]
             count = data["messages"]
         except (KeyError, TypeError, ValueError, RecursionError) as exc:
             raise BootstrapError("Antigravity carry payload could not be converted") from exc
-    messages = list(antigravity_carried_messages(parts)) if all(parts) else []
-    if not messages or len(messages) != count:
+    if (not antigravity_message_rows_valid(messages) or not messages
+            or type(count) is not int or len(messages) != count):
         raise BootstrapError("Antigravity carry payload could not be converted")
 
     # cs starts agy in its default CLI project. If it hasn't initialized that
@@ -2766,7 +2771,7 @@ def main():
     parser.add_argument("--export-claude", action="store_true",
                         help="write --thread-id or --from-antigravity history to --out as a Claude transcript")
     parser.add_argument("--export-antigravity", action="store_true",
-                        help="write --thread-id or --history-from-claude history to --out as Antigravity injectSteps JSON")
+                        help="write --thread-id or --history-from-claude history to --out for Antigravity carry")
     parser.add_argument("--seed-antigravity", metavar="CARRY_JSON",
                         help="write a new agy 1.5.19 conversation from a prepared carry")
     parser.add_argument("--from-antigravity", metavar="CONVERSATION_ID",
