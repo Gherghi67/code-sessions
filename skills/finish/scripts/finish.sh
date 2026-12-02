@@ -46,19 +46,65 @@ finish_word() {  # dir name
     esac
 }
 
-# owner/repo when origin is GitHub (https, ssh, or scp-like); empty otherwise.
-github_repo() {  # dir
+finish_push_candidate() {  # dir remote
     local url
-    url=$(git -C "$1" remote get-url origin 2>/dev/null) || return 0
+    [ -n "$2" ] && [ "$2" != "." ] || return 1
+    url=$(git -C "$1" remote get-url --push --all -- "$2" 2>/dev/null) && [ -n "$url" ] || return 1
+    printf '%s\n%s\n' "$2" "$url"
+}
+
+# Prefer the feature's effective publishing config. A PR can also be published
+# from a separate checkout, so fall back to the base's tracking remote.
+finish_remote() {  # base_dir feature_dir feature_branch
+    local remote base_branch
+    if remote=$(git -C "$2" config --get "branch.$3.pushRemote"); then
+        finish_push_candidate "$2" "$remote" && return 0
+        printf 'feature pushRemote does not resolve: %s\n' "${remote:-(empty)}" >&2
+        return 1
+    fi
+
+    for remote in "$(git -C "$2" config --get remote.pushDefault || true)" \
+        "$(git -C "$2" config --get "branch.$3.remote" || true)"; do
+        finish_push_candidate "$2" "$remote" && return 0
+    done
+    base_branch=$(git -C "$1" symbolic-ref -q --short HEAD || true)
+    for remote in "$(git -C "$1" config --get "branch.$base_branch.remote" || true)" origin; do
+        finish_push_candidate "$2" "$remote" && return 0
+        finish_push_candidate "$1" "$remote" && return 0
+    done
+    echo "no configured publishing remote resolved (including origin)" >&2
+    return 1
+}
+
+# owner/repo for a GitHub URL, regardless of transport.
+github_repo() {  # url
+    local url="$1"
     case "$url" in
         https://github.com/*|http://github.com/*|ssh://git@github.com/*|git@github.com:*) ;;
         *) return 0 ;;
     esac
     url="${url#*github.com}"
     url="${url#[:/]}"
-    url="${url%.git}"
     url="${url%/}"
+    url="${url%.git}"
+    [[ "$url" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] || return 1
     printf '%s\n' "$url"
+}
+
+# A named remote can push and fetch different repositories. Find a remote in
+# the base checkout that can fetch the repository we will query on GitHub.
+finish_fetch_remote() {  # base_dir preferred_remote publishing_repo
+    local remote url repo wanted
+    wanted=$(printf '%s' "$3" | tr '[:upper:]' '[:lower:]')
+    while IFS= read -r remote; do
+        url=$(git -C "$1" remote get-url -- "$remote" 2>/dev/null) || continue
+        repo=$(github_repo "$url") || continue
+        if [ "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" = "$wanted" ]; then
+            printf 'pr_remote: %s\npr_fetch_url: %s\n' "$remote" "$url"
+            return 0
+        fi
+    done < <(printf '%s\n' "$2"; git -C "$1" remote)
+    return 1
 }
 
 # gh with a 10 s ceiling. perl's alarm and fork exist on every platform cs
@@ -107,14 +153,36 @@ landing_checks() {  # repo sha
 
 # PR state for a head branch, as pr_* lines. Three shapes only: none, a state
 # with its fields, or unknown with a reason. A gh failure is never "none".
-pr_lookup() {  # base_dir branch
-    local repo owner json n err
-    repo=$(github_repo "$1")
-    if [ -z "$repo" ]; then
-        echo "pr_state: skipped"
-        echo "pr_reason: origin is not a GitHub remote"
+pr_lookup() {  # base_dir feature_dir branch
+    local publishing remote push_url repo fetch_source owner json n err branch="$3"
+    if ! publishing=$(finish_remote "$@" 2>&1); then
+        echo "pr_state: unknown"
+        echo "pr_reason: $publishing"
         return 0
     fi
+    remote="${publishing%%$'\n'*}"
+    push_url="${publishing#*$'\n'}"
+    if [[ "$push_url" == *$'\n'* ]]; then
+        echo "pr_state: unknown"
+        echo "pr_reason: $remote must have one effective push URL"
+        return 0
+    fi
+    if ! repo=$(github_repo "$push_url"); then
+        echo "pr_state: unknown"
+        echo "pr_reason: $remote has an invalid GitHub push URL"
+        return 0
+    fi
+    if [ -z "$repo" ]; then
+        echo "pr_state: skipped"
+        echo "pr_reason: $remote is not a GitHub remote"
+        return 0
+    fi
+    if ! fetch_source=$(finish_fetch_remote "$1" "$remote" "$repo"); then
+        echo "pr_state: unknown"
+        echo "pr_reason: no remote in the base checkout fetches $repo"
+        return 0
+    fi
+    printf '%s\n' "$fetch_source"
     owner="${repo%%/*}"
     if ! command -v gh >/dev/null 2>&1; then
         echo "pr_state: unknown"
@@ -123,7 +191,7 @@ pr_lookup() {  # base_dir branch
     fi
     err=$(mktemp "${TMPDIR:-/tmp}/finish-gh.XXXXXX")
     local gh_status=0
-    json=$(gh_timed pr list --repo "$repo" --head "$2" --state all --limit 100 \
+    json=$(gh_timed pr list --repo "$repo" --head "$branch" --state all --limit 100 \
             --json number,state,url,mergeCommit,mergedAt,baseRefName,headRefOid,headRepositoryOwner,isCrossRepository 2>"$err") \
         || gh_status=$?
     if [ "$gh_status" != 0 ]; then
@@ -147,7 +215,7 @@ pr_lookup() {  # base_dir branch
     # to guess.
     if [ "$(printf '%s' "$json" | jq '[.[] | select(.headRepositoryOwner == null)] | length')" != 0 ]; then
         echo "pr_state: unknown"
-        echo "pr_reason: a PR on $2 has no head repository (deleted fork?); inspect it on GitHub"
+        echo "pr_reason: a PR on $branch has no head repository (deleted fork?); inspect it on GitHub"
         return 0
     fi
     # Every field the filter and the selection policy read must be present and
@@ -168,7 +236,7 @@ pr_lookup() {  # base_dir branch
         return 0
     fi
     # A fork's same-named branch is not this PR. GitHub logins are
-    # case-insensitive and origin's URL carries whatever case was typed.
+    # case-insensitive and the remote URL carries whatever case was typed.
     json=$(printf '%s' "$json" | jq -c --arg owner "$owner" \
         '[.[] | select((.headRepositoryOwner.login | ascii_downcase) == ($owner | ascii_downcase) and .isCrossRepository == false)]')
     n=$(printf '%s' "$json" | jq 'length')
@@ -185,7 +253,7 @@ pr_lookup() {  # base_dir branch
     n_merged=$(printf '%s' "$json" | jq '[.[] | select(.state == "MERGED")] | length')
     if [ "$n_open" -gt 1 ] || { [ "$n_open" -gt 0 ] && [ "$n_merged" -gt 0 ]; }; then
         echo "pr_state: unknown"
-        echo "pr_reason: ambiguous — $(printf '%s' "$json" | jq -r '[.[] | "#\(.number) \(.state)"] | join(", ")') all have head $2; pick one on GitHub"
+        echo "pr_reason: ambiguous — $(printf '%s' "$json" | jq -r '[.[] | "#\(.number) \(.state)"] | join(", ")') all have head $branch; pick one on GitHub"
         return 0
     fi
     local merged open
@@ -313,7 +381,7 @@ cmd_prepare() {  # [feature]
     echo "sha: $(git -C "$wt" rev-parse HEAD)"
     dirt_lines "$wt"
     readiness_lines "$session_name" "$task"
-    pr_lookup "$session_dir" "cs/$task"
+    pr_lookup "$session_dir" "$wt" "$head_branch"
 }
 
 # Whether the content of a branch that is not an ancestor of the base landed
@@ -390,7 +458,7 @@ cmd_report() {  # base task sha
     n_after=$(git -C "$wt" rev-list --count "$sha..HEAD" 2>/dev/null || echo 0)
     echo "not_integrated: $n_after"
     dirt_lines "$wt"
-    pr_lookup "$session_dir" "cs/$task"
+    pr_lookup "$session_dir" "$wt" "cs/$task"
     # What the retire entry will do with this worktree. It removes the
     # worktree and branch and never merges, so a tip the base does not have
     # is another /finish first. A branch that is not an ancestor (a squash or

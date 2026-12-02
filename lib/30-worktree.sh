@@ -2234,31 +2234,59 @@ _integrate_put_logs_back() {
     rm -rf "$aside"
 }
 
+# Fetch just the PR's base into a private ref so neither the configured
+# refspec nor another process's fetch determines which tip we verify.
+_integrate_pr_tip() (  # base_dir remote branch
+    local token ref
+    token=$(mktemp -d "${TMPDIR:-/tmp}/cs-finish-fetch.XXXXXX") || return 1
+    ref="refs/worktree/cs/finish/${token##*/}"
+    trap 'git -C "$1" update-ref -d "$ref" >/dev/null 2>&1; rmdir "$token"' EXIT
+    trap 'exit 130' INT TERM
+    git -C "$1" fetch --quiet --no-tags --no-prune --no-recurse-submodules \
+        --no-write-fetch-head --refmap= -- "$2" "refs/heads/$3:$ref" || return 1
+    git -C "$1" rev-parse --verify "$ref^{commit}"
+)
+
 # Integrate a feature worktree's captured commit into the base session while
 # the feature stays open: merge base HEAD + <sha> in a temporary detached
 # worktree, run the gates there, fast-forward the base onto the result. Removes
 # nothing — the worktree, the branch and the feature session all remain until
 # retire_feature_worktree, the same skill's closing step. Backs the unadvertised
-# `cs <base> -integrate-feature <task> <sha> [--from-remote] -- <gate...>`
+# `cs <base> -integrate-feature <task> <sha> [--from-remote [--remote <name>] [--pr-base <ref>]] -- <gate...>`
 # that skills/finish/scripts/finish.sh drives. Every refusal is an error that
 # names the next command.
-integrate_feature_worktree() {  # base_name task sha [--from-remote [--ci-green]] -- gate...
-    local usage="Usage: cs <base> -integrate-feature <task> <sha> [--from-remote [--ci-green]] -- <gate command...>"
+integrate_feature_worktree() {  # base_name task sha [remote options] -- gate...
+    local usage="Usage: cs <base> -integrate-feature <task> <sha> [--from-remote [--remote <name>] [--pr-base <branch> [--pr-fetch-url <url>]] [--ci-green]] -- <gate command...>"
     [ $# -ge 3 ] || error "$usage"
     local base_name="$1" task="$2" sha="$3"
     shift 3
-    local from_remote="" ci_green=""
+    local from_remote="" landing_remote="" pr_base="" pr_fetch_url="" ci_green=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --from-remote) from_remote=1; shift ;;
+            --remote)
+                [ "$#" -ge 2 ] && [ -n "$2" ] || error "$usage (--remote needs a name)"
+                landing_remote="$2"
+                shift 2 ;;
+            --pr-base)
+                [ "$#" -ge 2 ] && [ -n "$2" ] || error "$usage (--pr-base needs a branch)"
+                pr_base="$2"
+                shift 2 ;;
+            --pr-fetch-url)
+                [ "$#" -ge 2 ] && [ -n "$2" ] || error "$usage (--pr-fetch-url needs a URL)"
+                pr_fetch_url="$2"
+                shift 2 ;;
             # The caller vouches that the PR's checks passed on the landing
-            # commit; the entry has no GitHub access and never infers it.
+            # commit; the entry never queries its checks or infers their result.
             --ci-green) ci_green=1; shift ;;
             --) shift; break ;;
             *) error "$usage" ;;
         esac
     done
-    [ -z "$ci_green" ] || [ -n "$from_remote" ] || error "$usage (--ci-green needs --from-remote: it describes the landing commit's checks on origin)"
+    [ -z "$ci_green" ] || [ -n "$from_remote" ] || error "$usage (--ci-green needs --from-remote: it describes the landing commit's checks on the remote)"
+    [ -z "$landing_remote" ] || [ -n "$from_remote" ] || error "$usage (--remote needs --from-remote)"
+    [ -z "$pr_base" ] || [ -n "$from_remote" ] || error "$usage (--pr-base needs --from-remote)"
+    [ -z "$pr_fetch_url" ] || [ -n "$pr_base" ] || error "$usage (--pr-fetch-url needs --pr-base)"
     [ $# -gt 0 ] || error "$usage (a gate command is required; pass -- true to run none)"
 
     local base_dir wt_dir branch
@@ -2285,19 +2313,35 @@ integrate_feature_worktree() {  # base_name task sha [--from-remote [--ci-green]
     pid=$(_foreign_live_lock_pid "$base_name" "$base_dir/.cs")
     [ -z "$pid" ] || error "Base session '$base_name' is live elsewhere (PID $pid); run $fin $task from that conversation"
 
+    # A detached base has no branch to land on.
+    local base_ref base_branch landing_ref="" landing_tip="" fetch_url
+    base_ref=$(git -C "$base_dir" symbolic-ref -q HEAD 2>/dev/null) \
+        || error "Base checkout is detached; check out the branch to land on (for a PR, the branch it targets), then re-run"
+    base_branch="${base_ref#refs/heads/}"
+    if [ -n "$from_remote" ]; then
+        landing_remote="${landing_remote:-origin}"
+        landing_ref="$landing_remote/$base_branch"
+        fetch_url=$(git -C "$base_dir" remote get-url -- "$landing_remote" 2>/dev/null) \
+            || error "No Git remote named '$landing_remote' in $base_dir"
+        landing_tip="refs/remotes/$landing_ref"
+        if [ -n "$pr_base" ]; then
+            [ "$base_ref" = "refs/heads/$pr_base" ] \
+                || error "PR targets '$pr_base', but the base checkout is on '$base_branch'; check out '$pr_base' and rerun $fin $task"
+            [ -z "$pr_fetch_url" ] || [ "$fetch_url" = "$pr_fetch_url" ] \
+                || error "Fetch URL for $landing_remote changed since PR lookup; rerun $fin $task"
+            landing_tip=$(_integrate_pr_tip "$base_dir" "$landing_remote" "$pr_base") \
+                || error "Could not fetch refs/heads/$pr_base from $landing_remote; rerun $fin $task"
+        fi
+    fi
+
     local commit
     commit=$(git -C "$base_dir" rev-parse -q --verify "$sha^{commit}" 2>/dev/null) \
         || error "Commit not found in $base_name: $sha"
     sha="$commit"
     _FINISH_SHA="$sha"
-    # Before the split: a detached base has no branch to land on either way,
-    # and the ff-only would move a detached HEAD while the branch stays put.
-    local base_branch
-    base_branch=$(git -C "$base_dir" symbolic-ref -q --short HEAD 2>/dev/null) \
-        || error "Base checkout is detached; check out the branch to land on (for a PR, the branch it targets), then re-run"
     if [ -n "$from_remote" ]; then
-        git -C "$base_dir" merge-base --is-ancestor "$sha" "refs/remotes/origin/$base_branch" 2>/dev/null \
-            || error "$sha is not reachable from origin/$base_branch; run: git -C \"$base_dir\" fetch origin, then check the PR's base branch"
+        git -C "$base_dir" merge-base --is-ancestor "$sha" "$landing_tip" 2>/dev/null \
+            || error "$sha is not reachable from $landing_ref; check the PR's base branch and rerun $fin $task"
     else
         git -C "$base_dir" merge-base --is-ancestor "$sha" "$branch" 2>/dev/null \
             || error "$sha is not reachable from $branch; capture the feature HEAD again"
@@ -2362,7 +2406,7 @@ integrate_feature_worktree() {  # base_name task sha [--from-remote [--ci-green]
     # autosave hook's own brief hold records nothing and releases with rmdir.
     echo "$$" > "$lock/pid"
 
-    _integrate_in_temp "$base_dir" "$wt_dir" "$task" "$sha" "$common" "$from_remote" "$ci_green" "$@"
+    _integrate_in_temp "$base_dir" "$wt_dir" "$task" "$sha" "$common" "$landing_ref" "$ci_green" "$base_ref" "$@"
 }
 
 # The mutation half of integrate_feature_worktree, entered with the mutex
@@ -2373,9 +2417,9 @@ integrate_feature_worktree() {  # base_name task sha [--from-remote [--ci-green]
 # as it was. No hook of the project fires inside the temp (core.hooksPath
 # points at an empty directory for the add and the merge): the gate argv is
 # the project's gate, run explicitly.
-_integrate_in_temp() {  # base_dir wt_dir task sha common from_remote ci_green gate...
-    local base_dir="$1" wt_dir="$2" task="$3" sha="$4" common="$5" from_remote="$6" ci_green="$7"
-    shift 7
+_integrate_in_temp() {  # base_dir wt_dir task sha common landing_ref ci_green base_ref gate...
+    local base_dir="$1" wt_dir="$2" task="$3" sha="$4" common="$5" landing_ref="$6" ci_green="$7" base_ref="$8"
+    shift 8
     local fin
     fin=$(_finish_command "$base_dir" "${base_name:-}")
 
@@ -2416,11 +2460,11 @@ _integrate_in_temp() {  # base_dir wt_dir task sha common from_remote ci_green g
     # --no-ff locally: the merge commit names the feature and is the audit
     # trail /finish leaves, and it gives the retire verb's ancestor check
     # something to find. --from-remote: the landing commit already exists on
-    # origin and names the PR, so a fast-forward is the right shape there.
+    # the remote and names the PR, so a fast-forward is the right shape there.
     local sha7 merge_status=0
     sha7=$(printf '%s' "$sha" | cut -c1-7)
     _finish_progress_write merging
-    if [ -n "$from_remote" ]; then
+    if [ -n "$landing_ref" ]; then
         git -C "$tmp" -c core.hooksPath="$no_hooks" merge --no-edit "$sha" >/dev/null 2>&1 || merge_status=$?
     else
         git -C "$tmp" -c core.hooksPath="$no_hooks" merge --no-ff --no-edit \
@@ -2437,8 +2481,8 @@ _integrate_in_temp() {  # base_dir wt_dir task sha common from_remote ci_green g
     # the merged tree has no such topic file or its memory archive holds the
     # pointer: the feature deleted the topic or archived the pointer, and
     # that stands. The result is folded into the merge commit, so it lands
-    # with it. A --from-remote landing is origin's commit, left as is.
-    if [ "$merge_status" = 0 ] && [ "$mode" = "tracked" ] && [ -z "$from_remote" ] \
+    # with it. A --from-remote landing is the PR's commit, left as is.
+    if [ "$merge_status" = 0 ] && [ "$mode" = "tracked" ] && [ -z "$landing_ref" ] \
         && git -C "$tmp" cat-file -e "HEAD:.cs/memory/MEMORY.md" 2>/dev/null; then
         local index="$tmp/.cs/memory/MEMORY.md" feature_index base_index added kept=0
         feature_index=$(mktemp "${TMPDIR:-/tmp}/cs-memory-index.XXXXXX")
@@ -2470,11 +2514,8 @@ _integrate_in_temp() {  # base_dir wt_dir task sha common from_remote ci_green g
         local conflicts base_branch advice
         conflicts=$(git -C "$tmp" diff --name-only --diff-filter=U 2>/dev/null || true)
         base_branch=$(git -C "$base_dir" symbolic-ref -q --short HEAD 2>/dev/null || echo HEAD)
-        if [ -n "$from_remote" ]; then
-            # Nothing of the feature's is in this conflict: it is the base's
-            # own commits against what origin carries, so the feature worktree
-            # is the wrong place to fix it.
-            advice="Resolve it in the base (git -C \"$base_dir\" merge origin/$base_branch): the conflict is between $base_dir's local commits and origin's $base_branch, not with the feature. Then re-run $fin $task"
+        if [ -n "$landing_ref" ]; then
+            advice="Resolve the conflict between $base_dir and $landing_ref in the base checkout, then re-run $fin $task"
         else
             advice="Resolve on the feature branch (git merge $base_branch in $wt_dir), then re-run $fin $task"
         fi
@@ -2521,19 +2562,19 @@ Commit them in $base_dir (cs leaves session records for you to commit), then re-
     fi
     rmdir "$no_hooks"
 
-    # A remote landing whose base has nothing origin lacks fast-forwards onto
+    # A remote landing whose base has no local-only commits fast-forwards onto
     # the PR's landing commit; the temp holds exactly that tree. When the
-    # caller vouches (--ci-green) that origin's checks passed on that very
+    # caller vouches (--ci-green) that the PR's checks passed on that very
     # commit, a local gate would only repeat them in a checkout without the
     # project's gitignored dependencies, so skip it and say so. A base carrying
     # its own commits makes a merge those checks never saw, and then the gate
     # runs.
     local gate_skipped="" B7
     B7=$(printf '%s' "$B" | cut -c1-7)
-    if [ -n "$from_remote" ] && [ -n "$ci_green" ] \
+    if [ -n "$landing_ref" ] && [ -n "$ci_green" ] \
         && git -C "$base_dir" merge-base --is-ancestor "$B" "$sha" 2>/dev/null; then
         gate_skipped=1
-        echo "gate skipped: $base_dir at $B7 fast-forwards onto $sha7, whose checks passed on origin; nothing local to test"
+        echo "gate skipped: $base_dir at $B7 fast-forwards onto $sha7, whose checks passed on the remote; nothing local to test"
     fi
     if [ -z "$gate_skipped" ]; then
         # `-- true` is how the caller says there is no gate: nothing worth a
@@ -2589,6 +2630,9 @@ Commit the generated output on the feature branch, then re-run $fin $task"
     # fast-forwards, and unrelated tracked dirt survives one. The residual
     # window between this check and the merge is the one race left; the
     # mutex keeps cs's own writer (the autosave hook) out of it.
+    if [ "$(git -C "$base_dir" symbolic-ref -q HEAD)" != "$base_ref" ]; then
+        error "Base branch changed during integration (expected ${base_ref#refs/heads/}); rerun $fin $task"
+    fi
     if [ "$(git -C "$base_dir" rev-parse HEAD)" != "$B" ]; then
         error "Base $base_dir moved during the gates (was $B, now $(git -C "$base_dir" rev-parse --short HEAD)); re-run $fin $task"
     fi
