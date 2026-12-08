@@ -14136,6 +14136,13 @@ _spawn_prepare_launch() {  # session_name, session_dir
             local _consume=1
             if [ -n "$_spawn_token" ] && [ "$_spawn_token" = "$_seed_token" ]; then
                 :
+            elif [ "$_unattended" = 1 ] && ! cs_engine_supports "${CS_RUN_ENGINE:-claude}" unattended_run; then
+                # Not offered: a yes would only be refused below, as an
+                # unattended run runs only under Claude. Left for a Claude
+                # open, before any preview or question; this open goes on.
+                _consume=0
+                _spawn_put_back_claim
+                warn "Spawn seed left staged: $_seed starts an unattended run, which runs only under Claude; open it with cs $session_name --engine claude to take it"
             else
                 _consume=0
                 # Shown as data: control characters stripped, so a crafted
