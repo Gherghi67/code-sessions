@@ -100,6 +100,12 @@ test_launch_dir_keeps_the_folder_for_code_sessions_launch_options() {
     assert_eq "$want" "$(_launch_dir alpha --model opus --effort high)" "--model and --effort" || return 1
     assert_eq "$want" "$(_launch_dir alpha --approve-for-me)" "--approve-for-me" || return 1
     assert_eq "$want" "$(_launch_dir alpha --native-approval)" "--native-approval" || return 1
+    assert_eq "$want" "$(_launch_dir alpha --engine=codex)" "--engine=codex" || return 1
+    assert_eq "$want" "$(_launch_dir alpha --model=opus --effort=high)" "--model= and --effort=" || return 1
+    assert_eq "$want" "$(_launch_dir alpha --from-handoff)" "--from-handoff" || return 1
+    assert_eq "$want" "$(_launch_dir alpha --engine antigravity --resume-conversation 11111111-1111-4111-8111-111111111111)" \
+        "--resume-conversation" || return 1
+    assert_eq "0|" "$(_launch_dir alpha --engine=codex --remote)" "--remote still serves the session after an = form" || return 1
     assert_eq "0|" "$(_launch_dir alpha --engine codex --remote)" "--remote still serves the session" || return 1
     assert_not_exists "$CS_SESSIONS_ROOT/alpha/.cs/local" "the session is not opened or locked" || return 1
     _make_session beta

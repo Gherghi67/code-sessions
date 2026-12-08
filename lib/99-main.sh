@@ -387,6 +387,7 @@ main() {
             case "$1" in
                 --force|--resume|-finish) ;;
                 --engine|--model|--effort|--approve-for-me|--native-approval) ;;
+                --engine=*|--model=*|--effort=*) ;;
                 --fresh|--resume-conversation|--from-handoff) ;;
                 *) return 0 ;;
             esac
