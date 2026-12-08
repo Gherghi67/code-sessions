@@ -5485,6 +5485,9 @@ cs_run_child() {  # executable, arguments...
     if [ -n "${_cs_run_helper_dir:-}" ]; then
         _cs_run_publish_child "$_cs_run_helper_dir" "$_cs_run_child_pid" || true
     fi
+    # The start goes to the child now: from here the end of the open is not
+    # an unattended run's refused start (lib/52-unattended.sh).
+    if declare -F _unattended_start_handed_over >/dev/null; then _unattended_start_handed_over; fi
     printf 'run\n' > "$_cs_run_gate"
     wait "$_cs_run_child_pid" || status=$?
     _cs_run_native_status="$status"
@@ -15288,7 +15291,7 @@ EOF
 # reopen, so a refusal that would put the seed back sets it aside instead,
 # once the spawner's mail has told of it (_unattended_refused_start), and
 # the base can spawn its next run. Cleared
-# once claude's command line is built (_claude_launch_args), as every
+# once the start goes to claude (_unattended_start_handed_over), as every
 # refusal of the start is behind that.
 _CS_UNATTENDED_WINDOW=""
 
@@ -15300,8 +15303,8 @@ _CS_UNATTENDED_REFUSAL_TO=""
 
 # The run this open starts, by its session's name, its queue folder and the
 # task files the open queued for it, each added as it is queued: set once
-# the launch starts queueing the run's items and cleared once claude's
-# command line is built (_claude_launch_args). An open that stops between
+# the launch starts queueing the run's items and cleared once the start
+# goes to claude (_unattended_start_handed_over). An open that stops between
 # the two leaves no claude to work the run, so the launch's EXIT trap takes
 # its items back, and once the run's state reads running, which holds its
 # base off every other spawn (_unattended_spawn_precheck), parks it
@@ -15309,6 +15312,22 @@ _CS_UNATTENDED_REFUSAL_TO=""
 _CS_UNATTENDED_STARTING=""
 _CS_UNATTENDED_STARTING_QDIR=""
 _CS_UNATTENDED_STARTING_QUEUED=()
+
+# Ends this open's start window, called by cs_run_child (lib/16-lifecycle.sh)
+# as it lets claude start, once the child that runs it is registered: from
+# then on a refusal is no longer the run's start, claude having started, so
+# a run the open recorded running is going, and its end neither parks the
+# run nor mails the spawner. hex ends the window as it builds claude's
+# command line and then execs it; code-sessions starts claude as a child,
+# which can still fail before claude starts.
+_unattended_start_handed_over() {
+    _CS_UNATTENDED_REFUSAL_TO=""
+    _CS_UNATTENDED_WINDOW=""
+    _CS_UNATTENDED_STARTING=""
+    _CS_UNATTENDED_STARTING_QDIR=""
+    _CS_UNATTENDED_STARTING_QUEUED=()
+    _CS_ERROR_DEFER_AT=""
+}
 
 # What a run parked at its start leaves, and how to clear it, for session
 # <name>: its brief sits in the run folder, which cs -rm deletes; cs -rm
@@ -23775,10 +23794,10 @@ EOF
 # there to type; the color is applied again at the first start once the
 # run has ended. Claude Code may switch a fresh start in bypassPermissions
 # to auto mode, and skips that switch when the start has a prompt or
-# resumes (read from the 2.1.332 bundle). Once the command line is built, a
-# refusal is no longer the run's start: claude starts next, so a run that
-# open recorded running is going, and nobody is mailed or parked for a later
-# refusal (_unattended_refused_start). In code-sessions the launch's own
+# resumes (read from the 2.1.332 bundle). Once cs_run_child hands claude
+# its start (_unattended_start_handed_over), a refusal is no longer the
+# run's start: a run that open recorded running is going, and nobody is
+# mailed or parked for a later refusal (_unattended_refused_start). In code-sessions the launch's own
 # choices (_cs_native_launch_options, read from the caller's
 # CS_NATIVE_LAUNCH_ARGS) come between the rails and the site's arguments:
 # the model and effort always, the permission mode only outside a going run,
@@ -23810,12 +23829,9 @@ _claude_launch_args() {  # session_name, launch_prompt, site arguments...
             ;;
     esac
     [ -z "$prompt" ] || _CS_CLAUDE_ARGS+=("$prompt")
-    _CS_UNATTENDED_REFUSAL_TO=""
-    _CS_UNATTENDED_WINDOW=""
-    _CS_UNATTENDED_STARTING=""
-    _CS_UNATTENDED_STARTING_QDIR=""
-    _CS_UNATTENDED_STARTING_QUEUED=()
-    _CS_ERROR_DEFER_AT=""
+    # code-sessions starts claude as its child, which can still fail before
+    # claude starts (cs_run_child), so the start window ends there instead
+    # (_unattended_start_handed_over), where hex ends it here and execs.
 }
 
 # Locate the bound conversation's transcript for the launch card and context

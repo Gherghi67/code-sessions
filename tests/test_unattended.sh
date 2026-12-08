@@ -1727,6 +1727,34 @@ STUB
     assert_not_exists "$TEST_TMPDIR/claude-args" "claude never starts" || return 1
 }
 
+# code-sessions starts claude as its child (cs_run_child), which can still
+# fail once the command line is built: here it cannot make the gate file the
+# child waits on. Claude never starts, so the open is the run's refused
+# start: the run is parked, the items taken back and the spawner mailed.
+test_a_child_start_that_fails_before_claude_parks_the_run() {
+    local mail="$CS_SESSIONS_ROOT/base/.cs/local/mail/new" real_mktemp
+    _deploy_rail_files
+    _claude_records_its_args
+    create_test_session_with_git base > /dev/null
+    _unattended_brief "$TEST_TMPDIR/brief.md"
+    _spawn_unattended base@feat "$TEST_TMPDIR/brief.md" > /dev/null 2>&1 || { echo "  cs -spawn --unattended failed"; return 1; }
+    mkdir -p "$TEST_TMPDIR/gate-bin"
+    real_mktemp=$(command -v mktemp)
+    cat > "$TEST_TMPDIR/gate-bin/mktemp" << STUB
+#!/bin/bash
+case "\$*" in *.run-start.*) exit 1 ;; esac
+exec "$real_mktemp" "\$@"
+STUB
+    chmod +x "$TEST_TMPDIR/gate-bin/mktemp"
+    PATH="$TEST_TMPDIR/gate-bin:$PATH" CS_SPAWN_TOKEN="$(sed -n 1p "$CS_SESSIONS_ROOT/.spawn/base@feat.seed")" \
+        "$CS_BIN" base@feat <<< "" > /dev/null 2>&1 && { echo "  the open went on"; return 1; }
+    assert_not_exists "$TEST_TMPDIR/claude-args" "claude never starts" || return 1
+    assert_eq "unattended run base@feat did not start, and its window has closed: the open stopped before claude started. $(_parked_start_note)" \
+        "$(_mail_bodies "$mail")" "the spawner is mailed the park" || return 1
+    assert_eq "parked" "$(cat "$(RUN)/state")" "the run is parked" || return 1
+    assert_eq "" "$(_queued_items)" "the items the open queued are taken back" || return 1
+}
+
 # A window killed before claude starts hangs up the terminal the open runs
 # on: its stdout still reads as a terminal, and every write to it fails.
 # The open's EXIT trap goes on past those failures, so the run is parked,
@@ -3370,6 +3398,7 @@ run_test test_a_refusal_after_claude_started_leaves_the_run_going
 run_test test_a_refused_spawn_window_sets_the_seed_aside
 run_test test_a_refused_open_by_hand_keeps_the_seed
 run_test test_a_window_killed_before_claude_starts_mails_the_park
+run_test test_a_child_start_that_fails_before_claude_parks_the_run
 run_test test_a_window_hung_up_before_claude_starts_parks_the_run
 run_test test_a_window_killed_while_queueing_takes_the_items_back
 run_test test_a_park_that_cannot_record_its_state_says_so

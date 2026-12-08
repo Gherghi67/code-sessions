@@ -841,7 +841,7 @@ EOF
 # reopen, so a refusal that would put the seed back sets it aside instead,
 # once the spawner's mail has told of it (_unattended_refused_start), and
 # the base can spawn its next run. Cleared
-# once claude's command line is built (_claude_launch_args), as every
+# once the start goes to claude (_unattended_start_handed_over), as every
 # refusal of the start is behind that.
 _CS_UNATTENDED_WINDOW=""
 
@@ -853,8 +853,8 @@ _CS_UNATTENDED_REFUSAL_TO=""
 
 # The run this open starts, by its session's name, its queue folder and the
 # task files the open queued for it, each added as it is queued: set once
-# the launch starts queueing the run's items and cleared once claude's
-# command line is built (_claude_launch_args). An open that stops between
+# the launch starts queueing the run's items and cleared once the start
+# goes to claude (_unattended_start_handed_over). An open that stops between
 # the two leaves no claude to work the run, so the launch's EXIT trap takes
 # its items back, and once the run's state reads running, which holds its
 # base off every other spawn (_unattended_spawn_precheck), parks it
@@ -862,6 +862,22 @@ _CS_UNATTENDED_REFUSAL_TO=""
 _CS_UNATTENDED_STARTING=""
 _CS_UNATTENDED_STARTING_QDIR=""
 _CS_UNATTENDED_STARTING_QUEUED=()
+
+# Ends this open's start window, called by cs_run_child (lib/16-lifecycle.sh)
+# as it lets claude start, once the child that runs it is registered: from
+# then on a refusal is no longer the run's start, claude having started, so
+# a run the open recorded running is going, and its end neither parks the
+# run nor mails the spawner. hex ends the window as it builds claude's
+# command line and then execs it; code-sessions starts claude as a child,
+# which can still fail before claude starts.
+_unattended_start_handed_over() {
+    _CS_UNATTENDED_REFUSAL_TO=""
+    _CS_UNATTENDED_WINDOW=""
+    _CS_UNATTENDED_STARTING=""
+    _CS_UNATTENDED_STARTING_QDIR=""
+    _CS_UNATTENDED_STARTING_QUEUED=()
+    _CS_ERROR_DEFER_AT=""
+}
 
 # What a run parked at its start leaves, and how to clear it, for session
 # <name>: its brief sits in the run folder, which cs -rm deletes; cs -rm

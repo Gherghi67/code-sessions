@@ -1618,10 +1618,10 @@ EOF
 # there to type; the color is applied again at the first start once the
 # run has ended. Claude Code may switch a fresh start in bypassPermissions
 # to auto mode, and skips that switch when the start has a prompt or
-# resumes (read from the 2.1.332 bundle). Once the command line is built, a
-# refusal is no longer the run's start: claude starts next, so a run that
-# open recorded running is going, and nobody is mailed or parked for a later
-# refusal (_unattended_refused_start). In code-sessions the launch's own
+# resumes (read from the 2.1.332 bundle). Once cs_run_child hands claude
+# its start (_unattended_start_handed_over), a refusal is no longer the
+# run's start: a run that open recorded running is going, and nobody is
+# mailed or parked for a later refusal (_unattended_refused_start). In code-sessions the launch's own
 # choices (_cs_native_launch_options, read from the caller's
 # CS_NATIVE_LAUNCH_ARGS) come between the rails and the site's arguments:
 # the model and effort always, the permission mode only outside a going run,
@@ -1653,12 +1653,9 @@ _claude_launch_args() {  # session_name, launch_prompt, site arguments...
             ;;
     esac
     [ -z "$prompt" ] || _CS_CLAUDE_ARGS+=("$prompt")
-    _CS_UNATTENDED_REFUSAL_TO=""
-    _CS_UNATTENDED_WINDOW=""
-    _CS_UNATTENDED_STARTING=""
-    _CS_UNATTENDED_STARTING_QDIR=""
-    _CS_UNATTENDED_STARTING_QUEUED=()
-    _CS_ERROR_DEFER_AT=""
+    # code-sessions starts claude as its child, which can still fail before
+    # claude starts (cs_run_child), so the start window ends there instead
+    # (_unattended_start_handed_over), where hex ends it here and execs.
 }
 
 # Locate the bound conversation's transcript for the launch card and context
