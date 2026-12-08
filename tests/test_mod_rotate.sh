@@ -143,9 +143,7 @@ test_mod_validate_inventories_the_hooks_and_calls() {
     local out raw="${TMPDIR:-/tmp}/cs-mod-validate.$$"
     env -u ANTHROPIC_API_KEY claude plugin validate "$MOD" > "$raw" 2>&1
     local status=$?
-    # Newer validators annotate default matcher keys; the selector inventory
-    # itself is still checked in full below.
-    out="$(sed 's/\x1b\[[0-9;]*m//g; s/ (default matcher key: [^)]*)//g' "$raw")"; rm -f "$raw"
+    out="$(sed 's/\x1b\[[0-9;]*m//g' "$raw")"; rm -f "$raw"
     assert_eq "0" "$status" "validate exits 0" || { echo "$out"; return 1; }
     assert_output_contains "$out" "Validation passed" "manifest and hooks validate" || return 1
     # A Claude Code from before function hooks validates the manifest and
@@ -154,7 +152,7 @@ test_mod_validate_inventories_the_hooks_and_calls() {
         echo "    SKIP: this claude ($(claude --version 2>/dev/null | head -1)) does not inventory function hooks"
         return 77
     fi
-    assert_output_contains "$out" "hooks: session.start, command.run{command=queue}, command.run{command=cs}, prompt.autocomplete, turn.complete, skill.prompt{skill=finish}, prompt.submit, command.run{command=clear}, turn.start, ui.render{component=UserMessage}, ui.render{component=AbovePrompt}, ui.render{component=SessionMode}, ui.render{component=AskUserQuestion}, ui.render{component=PromptHint}, ui.focus{component=AbovePrompt, plugin=cs}" "all fifteen hooks inventoried, the typeahead rows after /cs, the footer's two sites for the keys under the prompt and the question dialog the count's zero reads among them; the prompt bars are cs settings, so no config.set hook guards a /config row" || return 1
+    assert_output_contains "$out" "hooks: session.start, command.run{command=queue}, command.run{command=cs}, prompt.autocomplete, turn.complete, skill.prompt{skill=finish}, prompt.submit, command.run{command=clear}, turn.start, ui.render{component=UserMessage}, ui.render{component=AbovePrompt} (default matcher key: plugin), ui.render{component=SessionMode}, ui.render{component=AskUserQuestion}, ui.render{component=PromptHint}, ui.focus{component=AbovePrompt, plugin=cs}" "all fifteen hooks inventoried, the typeahead rows after /cs, the footer's two sites for the keys under the prompt and the question dialog the count's zero reads among them; the prompt bars are cs settings, so no config.set hook guards a /config row" || return 1
     # The validator spreads its calls inventory over several `calls:` lines;
     # the asserts on it read them joined into one list.
     local calls
