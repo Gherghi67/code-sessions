@@ -114,13 +114,14 @@ _check_revocation_carry_forward() {
 offer_update_at_launch() {  # create_confirmed, "$@": this launch's arguments
     local create_confirmed="$1"
     shift
+    [ -z "${CS_UPDATE_PROMPTED:-}" ] || UPDATE_OFFER_ASKED=1
+    # The relaunch's mark is for this cs alone: claude, and a cs started from
+    # its session, never see it, so they ask their questions as usual.
+    local prompted="${CS_UPDATE_PROMPTED:-}"
+    unset CS_UPDATE_PROMPTED
     [ -n "$UPDATE_AVAILABLE" ] || return 0
     [ "${CS_FORK:-}" != code-sessions ] && [ -z "${CODE_SESSIONS_HOME:-}" ] || return 0
-    if [ "${CS_UPDATE_PROMPTED:-}" = "$UPDATE_AVAILABLE" ]; then
-        unset CS_UPDATE_PROMPTED
-        return 0
-    fi
-    unset CS_UPDATE_PROMPTED
+    [ "$prompted" != "$UPDATE_AVAILABLE" ] || return 0
     local declined=""
     if [ -f "$UPDATE_DECLINED" ]; then
         IFS= read -r declined < "$UPDATE_DECLINED" || true
@@ -141,6 +142,7 @@ offer_update_at_launch() {  # create_confirmed, "$@": this launch's arguments
         "${RELEASES_BASE}/download/v${UPDATE_AVAILABLE}/SHA256SUMS.sig" -o /dev/null 2>/dev/null \
         || return 0
     local answer=""
+    UPDATE_OFFER_ASKED=1
     printf '\n  %bcs %s is available%b %b(you have %s)%b. Update now? %b[y/N]%b %b›%b ' \
         "$BOLD$GREEN" "$UPDATE_AVAILABLE" "$NC" "$DIM" "$VERSION" "$NC" "$DIM" "$NC" "$GOLD" "$NC"
     IFS= read -rsn1 answer || answer=""
@@ -515,6 +517,11 @@ UPDATE_DECLINED="${CS_CACHE_DIR:-$HOME/.cache/cs}/update-declined"
 # launch's exports in lib/75-launch.sh.
 # shellcheck disable=SC2034
 UPDATE_DECLINED_PENDING=""
+# Set when this launch asked the update offer, here or in the cs that
+# relaunched into this one: the offer reads one key, so the Enter typed after
+# it is still waiting, and _confirm_new_session must not take it as a yes.
+# shellcheck disable=SC2034  # read by _confirm_new_session in lib/65-sessions.sh
+UPDATE_OFFER_ASKED=""
 
 check_update_notify() {
     # Opt out of the network check + cache write (tests set this so a session

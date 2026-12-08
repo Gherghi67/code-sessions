@@ -1034,6 +1034,68 @@ _cs_rotate_wrap_keys_answer_file() {
     printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/cs/option-keys"
 }
 
+# The startup file an interactive shell of the user's reads, where the line
+# that loads cs's shell function (cs -shell-init) belongs. zsh: .zshrc in
+# ZDOTDIR as zsh itself sets it, so a ZDOTDIR that .zshenv sets without
+# exporting counts. bash: ~/.bashrc, except on macOS, whose terminals start
+# login shells that read the first of ~/.bash_profile, ~/.bash_login and
+# ~/.profile; when that file sources ~/.bashrc, ~/.bashrc is still the one.
+_cs_shell_startup_file() {  # zsh|bash
+    local dir f
+    case "$1" in
+        zsh)
+            dir=$(zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}"' < /dev/null 2> /dev/null | tail -n 1) || dir=""
+            [ -n "$dir" ] || dir="${ZDOTDIR:-$HOME}"
+            printf '%s\n' "$dir/.zshrc"
+            ;;
+        bash)
+            if [ "$(uname -s)" = Darwin ]; then
+                for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+                    [ -f "$f" ] || continue
+                    if grep -qsE '^[^#]*\.bashrc' "$f"; then
+                        printf '%s\n' "$HOME/.bashrc"
+                    else
+                        printf '%s\n' "$f"
+                    fi
+                    return 0
+                done
+                printf '%s\n' "$HOME/.bash_profile"
+            else
+                printf '%s\n' "$HOME/.bashrc"
+            fi
+            ;;
+    esac
+}
+
+# Whether startup file $1 runs cs -shell-init on a line that is not a comment.
+_cs_runs_shell_init() {  # file
+    grep -qsE '^[^#]*cs -shell-init' "$1"
+}
+
+# Whether an interactive zsh or bash of the user's loads cs's shell function:
+# the startup file it reads runs cs -shell-init, or, for a macOS login file
+# that sources ~/.bashrc, ~/.bashrc does. A line in a file the shell does
+# not read does not count.
+_cs_shell_loads_shell_init() {  # zsh|bash
+    local file
+    file=$(_cs_shell_startup_file "$1")
+    _cs_runs_shell_init "$file" && return 0
+    [ "$1" = bash ] && [ "$(uname -s)" = Darwin ] && [ "$file" = "$HOME/.bashrc" ] || return 1
+    for file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$file" ] || continue
+        _cs_runs_shell_init "$file"
+        return
+    done
+    return 1
+}
+
+# Where the installer records a no to its offer of the cs -shell-init line;
+# cs -uninstall removes it.
+_cs_shell_init_declined_file() {
+    printf '%s
+' "${XDG_CONFIG_HOME:-$HOME/.config}/cs/shell-init-declined"
+}
+
 # Whether a keybindings file has the shape cs reads and merges into: one JSON
 # object whose "bindings" is an array of context blocks, each an object whose
 # own "bindings", when present, is an object. Slurped, so a file holding two
@@ -1211,6 +1273,7 @@ CS_KNOWN_SHA256=(
     0304ba31d57c74adcd5405e163235489dea1c81b0a662aa47eeb9cd199d7c817
     031d1f1d3bc28b555ef2dcb0bbdd57df2d5819b800a01d0384d017335d299d14
     0321362c2f76929b668bb632546f2a2b9e1cb36b8f120dee5ed03ef891fc5114
+    040a8e113cb8bb934ee9dd46c5e9009b218becb0c1d242e197d027aca21b3401
     0428a8eeb58089c168c6328dcc436de9cbb39257c6d67fcdfc8a8adfcd6269a2
     0482cb10fb7f9b2b7414be54b7cc06be725c213e641baa506ce6e7edc5055bd1
     054454213cef99daeec0a56bc2b39496b7044e46795b0fca29be59101941e18a
@@ -1970,6 +2033,7 @@ CS_KNOWN_SHA256=(
     d4a7e30bede82be253fea1e31cfe0bd89abcc43512111fda0e42943cbf130065
     d4d6d9909fb1266f35744866622d53beb4c9a3ad5919b6cd162d681cd0edba4f
     d4e0ffbf1542acc1ce2a824d7056878edce1058ffeb6bb3fc4183b339191c4d9
+    d6308d08b3709634ff82c260535ae77ccce3aa8344e2c9e01429a43d331ec632
     d682b1b96a1940550b86d3c609d06b7cf22cef6d859431563ba425aecf37bd1f
     d6949d7b397a87156042934b0c0d93f1f92f9952bdee7beec365d0fc450185d0
     d6a92b92050fe3d3c3ea6c587a7885b02a8e649f0ee44d4e2755e1f0c6706819
@@ -1978,6 +2042,7 @@ CS_KNOWN_SHA256=(
     d854318f33be26afd52a10224f342085ae95eb268f5ad1e8d0fc673a47dbc15a
     d884bc6e9f8a3b8e2970f4e77b5f9b4fb415176b00b3e085aac43e4ac409b906
     d9155d4699501bea35ca483d40906151e32c4a1b4bca94132ecc0fe983edf89b
+    d9cd57929b4f8a3d3b3c456fff08c20be36163a7b78768dbc54ca30f20f8bd75
     d9e699d128a419a9a2922bbf5ec63dbc52126f98f1d57b4ed2bd64c9b08ebf7a
     d9ec87d4bff7412166ff457038db0e978c4017a75b47e0dd25d49fa2b8ca0f72
     daa3a9531a1d700bb2a58ffa169a843c60d1cb4d68366c840830e368cb92871f
@@ -2142,7 +2207,7 @@ CS_KNOWN_SHA256=(
 # runs it, so a payload file that does not
 # match is not the file that was released.
 CS_PAYLOAD_SHA256=(
-    "1b7d04bcfbb33301d6b2c2407bee755eefd0be555c878430e4037ec6d12641de  bin/cs"
+    "3a551853f77ecf7bf785ccf1738747793970c2ebea1f233d69d692e4d361584c  bin/cs"
     "daa73d86fbf428a84f5ef4c1f8fa355d6295c056dbc690eb2e433a8ff03f8437  bin/cs-secrets"
     "0ce7c3503334f7c65682ee8717c8c71e07fda2651bc3430e19fb42ad8fec3edd  bin/cs-codex-thread"
     "663b45248caee172cf8e82a6e7fb5b11b341613e2382c61aef552d87a6d5ee96  bin/cs-statusline"
@@ -2191,7 +2256,7 @@ CS_PAYLOAD_SHA256=(
     "a999b85473187e2d79fa94f8e3f5532a4510939114032f692e2e9003a155f40b  mods/cs/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs/hooks/hooks.json"
     "89698eed0381f346b0e11ed876be7497d6e5a9d08e9bdb8fdeca16a6c2d3bda7  mods/cs/hooks/register.tsx"
-    "f9b3c3bffd4d6578915e6f11cc4a675f8b722880e7695d8e6234b6c164982e59  mods/cs/tips.json"
+    "d9cd57929b4f8a3d3b3c456fff08c20be36163a7b78768dbc54ca30f20f8bd75  mods/cs/tips.json"
     "2f8d4b45beddd0b27b050f1c2eb08ebb25552b4dea5f33b9398318a2ef636985  mods/cs-update/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs-update/hooks/hooks.json"
     "89a78b6a0eda7e4b2018538a5ccb5034fcbf13fd7e7060a366d8d596a33eb777  mods/cs-update/hooks/register.tsx"
@@ -2204,8 +2269,8 @@ CS_PAYLOAD_SHA256=(
     "c591644117d9a870c4631ecb40c7fc47f7cbab7b74849feb07b318784ba85367  mods/cs-mermaid/skills/show-me/SKILL.md"
     "92e19eac45e426f101b07cdb0c2f2e1facd9f2581400e48c0be4e3052744a565  mods/cs-images/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs-images/hooks/hooks.json"
-    "1122a693aacdcdc34dd1fcde1096da303d22ec5ebf4875bce3b81f31b6c642f3  mods/cs-images/hooks/picture.ts"
-    "743a94ca320f51c91cd51c2f0debe9789b5ba62f7e496290a02471ca42da196b  mods/cs-images/hooks/register.tsx"
+    "d6308d08b3709634ff82c260535ae77ccce3aa8344e2c9e01429a43d331ec632  mods/cs-images/hooks/picture.ts"
+    "040a8e113cb8bb934ee9dd46c5e9009b218becb0c1d242e197d027aca21b3401  mods/cs-images/hooks/register.tsx"
     "f99cc1fbfb7f3eca9391678ad3ac1aae05196be4db6f08d9b3fda00ab1fc89ab  mods/cs-images/skills/show-image/SKILL.md"
     "8aaadea0975e0ccbeadb995515245a9b3a2651f84626c9ba6806a57da3b5ac53  mods/cs-panel/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs-panel/hooks/hooks.json"
@@ -2220,8 +2285,8 @@ CS_PAYLOAD_SHA256=(
     "6cca574728693b2fa8072182015e17d9dce47a3ca8118b41ca0e09928546aa41  mods/cs-filter-chat/hooks/verdict.ts"
     "ef2434b735efc6c5727d230eac9d4f439a9439d59946289b024b6e1bcd8f2c80  mods/cs-filter-chat/hooks/words.ts"
     "a5d9864215c3f7b99a49bd59524b72bbc2a75d8df15c97caa23c1aba31ddb428  mods/cs-filter-chat/hooks/draw.tsx"
-    "5727ad3b07b2466db290b62a43645009f8ac25fba4649d304bd7423cbd6cfc23  completions/cs.bash"
-    "d08cbb537cf91bded49f2862906bbe0fd904385557cbc19c6150e855af3c6cc4  completions/_cs"
+    "614464542b59ef5c3cbc2e6ad8de6a48d69e06bd3541cde3966949857f0581c7  completions/cs.bash"
+    "781c8737670e8f1520b5e24ab10a8acef44f5f106cae9d435fbecf04cadfab68  completions/_cs"
 )
 
 # Everything that lands in HOOKS_DIR, for the copy and cleanup loops. The
@@ -3884,6 +3949,91 @@ case "$SHELL_NAME" in
         fi
         ;;
 esac
+
+# cs cannot move the shell that runs it, so a pane or tab the terminal opens
+# from that shell starts in the shell's folder, not the session's. The
+# function cs -shell-init prints moves the shell, and it loads from one line
+# in the shell's startup file. That file is the user's: cs adds the line only
+# when asked on a terminal, says what it adds and where, and remembers a no.
+# With no terminal, or with cs not on PATH yet, it only names the line. When a
+# file the shell reads already runs cs -shell-init on a line that is not a
+# comment, nothing is offered or changed.
+_shell_init_line='eval "$(command cs -shell-init)"'
+_shell_init_declined="$(_cs_shell_init_declined_file)"
+_shell_init_rc=""
+case "$SHELL_NAME" in
+    bash|zsh)
+        _cs_shell_loads_shell_init "$SHELL_NAME" || _shell_init_rc=$(_cs_shell_startup_file "$SHELL_NAME")
+        ;;
+esac
+if [ -n "$_shell_init_rc" ]; then
+    case "$_shell_init_rc" in
+        "$HOME"/*) _shell_init_rc_shown="~${_shell_init_rc#"$HOME"}" ;;
+        *) _shell_init_rc_shown="$_shell_init_rc" ;;
+    esac
+    if [ -f "$_shell_init_declined" ]; then
+        echo ""
+        info "Shell folder move: not added to $_shell_init_rc_shown (declined earlier). To add it, put this line there:"
+        info_more "  $_shell_init_line"
+    elif [ -t 0 ] && command -v cs > /dev/null 2>&1; then
+        # Offered only while cs is on PATH: the line runs cs, so in a shell
+        # that cannot find it, each new shell would print an error.
+        echo ""
+        echo -e "   ${BOLD}Have cs <name> move this shell into the session's folder?${NC}"
+        echo "   cs runs as its own program, so it cannot change the folder of the shell you"
+        echo "   type it in, and a pane or tab you open from that shell starts in the shell's"
+        echo "   folder, not the session's. A yes adds these two lines to the end of"
+        echo "   $_shell_init_rc_shown:"
+        echo ""
+        echo "       # cs: move this shell into the folder of the session cs opens"
+        echo "       $_shell_init_line"
+        echo ""
+        echo "   The second line defines a cs shell function that moves the shell into the"
+        echo "   session's folder and then runs the cs program. Nothing else in the file changes."
+        # An explicit y or n only: the questions above read one key, so an
+        # Enter typed after one of them is still queued and would answer this
+        # one. EOF leaves it unanswered.
+        _shell_init_answer=""
+        while :; do
+            echo -en "   Add them to $_shell_init_rc_shown? [y/n] "
+            if ! read -n 1 -r; then echo ""; break; fi
+            echo ""
+            case "$REPLY" in
+                [Yy]) _shell_init_answer=yes; break ;;
+                [Nn]) _shell_init_answer=no; break ;;
+            esac
+        done
+        case "$_shell_init_answer" in
+            yes)
+                # The leading newline ends a last line that has none.
+                if _shell_init_error=$( { printf '\n# cs: move this shell into the folder of the session cs opens\n%s\n' "$_shell_init_line" >> "$_shell_init_rc"; } 2>&1 ); then
+                    info "Added to $_shell_init_rc_shown. New shells load it; to load it in this one, run: source $_shell_init_rc_shown"
+                    info "If a dotfiles tool writes $_shell_init_rc_shown, add the lines to its copy too, or its next sync removes them."
+                else
+                    warn "Could not add the line to $_shell_init_rc_shown: $_shell_init_error"
+                    warn_more "To add it yourself, put this line there:"
+                    warn_more "  $_shell_init_line"
+                fi
+                ;;
+            no)
+                if { mkdir -p "$(dirname "$_shell_init_declined")" && : > "$_shell_init_declined"; } 2>/dev/null; then
+                    info "Not added. You won't be asked again; to be asked, remove $_shell_init_declined and run cs -update."
+                else
+                    warn "Not added. The answer could not be recorded in $_shell_init_declined, so the next install asks again."
+                fi
+                info "To add it yourself, put this line in $_shell_init_rc_shown:"
+                info_more "  $_shell_init_line"
+                ;;
+            *)
+                info "Shell folder move: left unanswered; the next install asks again."
+                ;;
+        esac
+    else
+        echo ""
+        warn "To have cs <name> move this shell into the session's folder, add to $_shell_init_rc_shown:"
+        warn_more "  $_shell_init_line"
+    fi
+fi
 
 echo ""
 if [ -z "$CS_PREVIOUS" ]; then

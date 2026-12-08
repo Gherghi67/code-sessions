@@ -174,27 +174,37 @@ _closest_session_names() {  # name
 # a pipe create as they always have, and so do a window cs opened for -spawn
 # or --remote (_cs_tmux_window marks one) and a name the picker asked about
 # already, for which main sets <no_question>. The answer is a
-# line, y or Y creating. An empty line is no answer and the question shows
-# again: the update offer before it (offer_update_at_launch) reads one key,
-# and the Enter a person presses after that key must not answer this one.
-# Any other answer, or input that ends, exits 0 having created nothing.
+# line, y, Y or an empty line creating. On a launch the update offer asked
+# (UPDATE_OFFER_ASKED), an empty line is no answer and the question shows
+# again: the offer reads one key, and the Enter a person presses after that
+# key must not answer this one. Any other answer, or input that ends, exits 0
+# having created nothing.
 _confirm_new_session() {  # name, no_question
     cs_interactive && [ -z "$2" ] || return 0
     local close n answer=""
     close=$(_closest_session_names "$1")
+    printf '\n  %b%s%b  No session named %b%s%b\n\n' \
+        "$ORANGE" "$ICON_LOGO" "$NC" "$BOLD$WHITE" "$1" "$NC" >&2
     if [ -n "$close" ]; then
-        printf "No session named '%s'. Closest existing sessions:\n" "$1" >&2
+        printf '    %bclosest existing sessions%b\n' "$DIM" "$NC" >&2
         while IFS= read -r n; do
-            printf '  %s\n' "$n" >&2
+            printf '    %b%s%b\n' "$WHITE" "$n" "$NC" >&2
         done <<< "$close"
+        echo >&2
     fi
+    local keys="[Y/n]"
+    [ -z "$UPDATE_OFFER_ASKED" ] || keys="[y/n]"
     while :; do
-        [ ! -t 0 ] || printf "Create new session '%s'? %b[y/n]%b %b›%b " "$1" "$DIM" "$NC" "$GOLD" "$NC" >&2
+        [ ! -t 0 ] || printf '    Create %b%s%b?  %b%s%b %b›%b ' \
+            "$BOLD$WHITE" "$1" "$NC" "$DIM" "$keys" "$NC" "$GOLD" "$NC" >&2
         read -r answer || { answer=""; break; }
+        if [ -z "$answer" ] && [ -z "$UPDATE_OFFER_ASKED" ]; then
+            answer=y
+        fi
         [ -z "$answer" ] || break
     done
     if [[ ! "$answer" =~ ^[Yy]$ ]]; then
-        info "Session '$1' was not created." >&2
+        printf "    %bSession '%s' was not created.%b\n" "$DIM" "$1" "$NC" >&2
         exit 0
     fi
 }

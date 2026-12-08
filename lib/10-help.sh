@@ -58,6 +58,7 @@ Commands:
   -config reset [--yes]  Remove every setting from this machine's file; asks first unless --yes
   <name> -config list|get|set|unset|reset  The same for <name>'s own .cs/local/config, which outranks this machine's
   -detect-theme       Show the detected terminal theme (light|dark)
+  -shell-init         Print the shell function that moves your shell into the folder of the session cs <name> opens (cs -update in a terminal offers to add eval "\$(command cs -shell-init)" to the startup file your shell reads)
   -tui                Open the interactive session manager (bare 'cs' does too)
   -list, -ls          List sessions (--tag <tag> filters; --archived shows only archived)
   -adopt <name> [--engine claude|codex|antigravity]  Adopt current directory as a session (--yes re-adopts orphaned records without asking)

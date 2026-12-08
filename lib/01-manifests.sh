@@ -883,6 +883,68 @@ _cs_rotate_wrap_keys_answer_file() {
     printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/cs/option-keys"
 }
 
+# The startup file an interactive shell of the user's reads, where the line
+# that loads cs's shell function (cs -shell-init) belongs. zsh: .zshrc in
+# ZDOTDIR as zsh itself sets it, so a ZDOTDIR that .zshenv sets without
+# exporting counts. bash: ~/.bashrc, except on macOS, whose terminals start
+# login shells that read the first of ~/.bash_profile, ~/.bash_login and
+# ~/.profile; when that file sources ~/.bashrc, ~/.bashrc is still the one.
+_cs_shell_startup_file() {  # zsh|bash
+    local dir f
+    case "$1" in
+        zsh)
+            dir=$(zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}"' < /dev/null 2> /dev/null | tail -n 1) || dir=""
+            [ -n "$dir" ] || dir="${ZDOTDIR:-$HOME}"
+            printf '%s\n' "$dir/.zshrc"
+            ;;
+        bash)
+            if [ "$(uname -s)" = Darwin ]; then
+                for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+                    [ -f "$f" ] || continue
+                    if grep -qsE '^[^#]*\.bashrc' "$f"; then
+                        printf '%s\n' "$HOME/.bashrc"
+                    else
+                        printf '%s\n' "$f"
+                    fi
+                    return 0
+                done
+                printf '%s\n' "$HOME/.bash_profile"
+            else
+                printf '%s\n' "$HOME/.bashrc"
+            fi
+            ;;
+    esac
+}
+
+# Whether startup file $1 runs cs -shell-init on a line that is not a comment.
+_cs_runs_shell_init() {  # file
+    grep -qsE '^[^#]*cs -shell-init' "$1"
+}
+
+# Whether an interactive zsh or bash of the user's loads cs's shell function:
+# the startup file it reads runs cs -shell-init, or, for a macOS login file
+# that sources ~/.bashrc, ~/.bashrc does. A line in a file the shell does
+# not read does not count.
+_cs_shell_loads_shell_init() {  # zsh|bash
+    local file
+    file=$(_cs_shell_startup_file "$1")
+    _cs_runs_shell_init "$file" && return 0
+    [ "$1" = bash ] && [ "$(uname -s)" = Darwin ] && [ "$file" = "$HOME/.bashrc" ] || return 1
+    for file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$file" ] || continue
+        _cs_runs_shell_init "$file"
+        return
+    done
+    return 1
+}
+
+# Where the installer records a no to its offer of the cs -shell-init line;
+# cs -uninstall removes it.
+_cs_shell_init_declined_file() {
+    printf '%s
+' "${XDG_CONFIG_HOME:-$HOME/.config}/cs/shell-init-declined"
+}
+
 # Whether a keybindings file has the shape cs reads and merges into: one JSON
 # object whose "bindings" is an array of context blocks, each an object whose
 # own "bindings", when present, is an object. Slurped, so a file holding two
@@ -1060,6 +1122,7 @@ CS_KNOWN_SHA256=(
     0304ba31d57c74adcd5405e163235489dea1c81b0a662aa47eeb9cd199d7c817
     031d1f1d3bc28b555ef2dcb0bbdd57df2d5819b800a01d0384d017335d299d14
     0321362c2f76929b668bb632546f2a2b9e1cb36b8f120dee5ed03ef891fc5114
+    040a8e113cb8bb934ee9dd46c5e9009b218becb0c1d242e197d027aca21b3401
     0428a8eeb58089c168c6328dcc436de9cbb39257c6d67fcdfc8a8adfcd6269a2
     0482cb10fb7f9b2b7414be54b7cc06be725c213e641baa506ce6e7edc5055bd1
     054454213cef99daeec0a56bc2b39496b7044e46795b0fca29be59101941e18a
@@ -1819,6 +1882,7 @@ CS_KNOWN_SHA256=(
     d4a7e30bede82be253fea1e31cfe0bd89abcc43512111fda0e42943cbf130065
     d4d6d9909fb1266f35744866622d53beb4c9a3ad5919b6cd162d681cd0edba4f
     d4e0ffbf1542acc1ce2a824d7056878edce1058ffeb6bb3fc4183b339191c4d9
+    d6308d08b3709634ff82c260535ae77ccce3aa8344e2c9e01429a43d331ec632
     d682b1b96a1940550b86d3c609d06b7cf22cef6d859431563ba425aecf37bd1f
     d6949d7b397a87156042934b0c0d93f1f92f9952bdee7beec365d0fc450185d0
     d6a92b92050fe3d3c3ea6c587a7885b02a8e649f0ee44d4e2755e1f0c6706819
@@ -1827,6 +1891,7 @@ CS_KNOWN_SHA256=(
     d854318f33be26afd52a10224f342085ae95eb268f5ad1e8d0fc673a47dbc15a
     d884bc6e9f8a3b8e2970f4e77b5f9b4fb415176b00b3e085aac43e4ac409b906
     d9155d4699501bea35ca483d40906151e32c4a1b4bca94132ecc0fe983edf89b
+    d9cd57929b4f8a3d3b3c456fff08c20be36163a7b78768dbc54ca30f20f8bd75
     d9e699d128a419a9a2922bbf5ec63dbc52126f98f1d57b4ed2bd64c9b08ebf7a
     d9ec87d4bff7412166ff457038db0e978c4017a75b47e0dd25d49fa2b8ca0f72
     daa3a9531a1d700bb2a58ffa169a843c60d1cb4d68366c840830e368cb92871f

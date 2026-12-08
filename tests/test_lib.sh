@@ -720,6 +720,11 @@ stop_notice_text() {  # hook output
         || { printf 'not a notice'; printf '    hook output: %s\n' "$1" >&2; }
 }
 
+# A path as a BRE that matches only itself.
+_bre_literal() {  # text
+    printf '%s' "$1" | sed 's/[][\.*^$]/\\&/g'
+}
+
 # --- Terminal Helpers ---
 
 # Run a command with a real pty on stdout and stderr, for the code paths gated
@@ -888,6 +893,22 @@ SEAM
 }
 
 # --- Session Helpers ---
+
+# What `cs <name>` prints, ANSI stripped, to a person who declines creating
+# <name>: the header, the closest existing names when there are any, and the
+# line saying nothing was created. The question line between them prints only
+# when stdin is a real terminal, so a piped answer never shows it.
+new_session_declined_text() {  # name [closest_name...]
+    local name="$1"
+    shift
+    printf '\n  ✳  No session named %s\n\n' "$name"
+    if [ "$#" -gt 0 ]; then
+        printf '    closest existing sessions\n'
+        printf '    %s\n' "$@"
+        printf '\n'
+    fi
+    printf "    Session '%s' was not created.\n" "$name"
+}
 
 # Create a minimal cs session directory structure
 create_test_session() {

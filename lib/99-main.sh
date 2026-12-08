@@ -47,12 +47,25 @@ main() {
     # walked-in front end and declines to clear its own lock. cs never reads the
     # variable, so dropping it here costs nothing and covers every exec path.
     unset CS_RESOLVED_FROM
-    # Set only on the cs run_tui hands the picker's choice to: the picker
-    # asked before it named a new session, so this launch does not ask again.
+    # Set on the cs run_tui hands the picker's choice to, and by the function
+    # cs -shell-init prints on the launch of the choice cs -pick printed (empty
+    # on any other launch): the picker asked before it named a new session,
+    # so this launch does not ask again.
     # Read once here and kept from everything this run starts, save the
     # relaunch an accepted update ends with (offer_update_at_launch).
     local create_confirmed="${_CS_CREATE_CONFIRMED:-}"
     unset _CS_CREATE_CONFIRMED
+
+    # cs -launch-dir <arguments> (hidden: asked by the function cs -shell-init
+    # prints): read <arguments> exactly as a launch reads them, and print the
+    # folder claude would start in when they open an existing session in this
+    # terminal, opening nothing. Anything else prints nothing: a new name, a
+    # verb, --remote, the picker. A name cs refuses fails as the launch would.
+    local launch_dir_only=""
+    if [ "${1:-}" = "-launch-dir" ]; then
+        launch_dir_only="true"
+        shift
+    fi
 
     # A launcher that composes `<binary> -- <operands>` hands cs the POSIX
     # end-of-options separator, which the unknown-verb arm read as a command
@@ -62,6 +75,7 @@ main() {
     fi
 
     if [ $# -eq 0 ]; then
+        [ -z "$launch_dir_only" ] || return 0
         if [ -t 1 ]; then
             # Bare cs is the picker everywhere, a session directory included;
             # `cs .` is the explicit way to open the session you stand in.
@@ -81,6 +95,10 @@ main() {
     fi
 
     local cmd="$1"
+
+    if [ -n "$launch_dir_only" ]; then
+        case "$cmd" in -*) return 0 ;; esac
+    fi
 
     # `cs <verb> --help` before the arms: each one resolves a session or parses
     # its own arguments first, so the flag would arrive as data. -secrets is
@@ -128,6 +146,15 @@ main() {
                 adopt_session "$@"
             fi
             return 0
+            ;;
+        -shell-init)
+            shift
+            cmd_shell_init "$@"
+            return 0
+            ;;
+        -pick) # hidden: asked by the function cs -shell-init prints
+            cmd_pick
+            return $?
             ;;
         -complete) # hidden: shell-completion plumbing, not a user-facing command
             cmd_complete "${2:-}"
@@ -344,11 +371,26 @@ main() {
     fi
     # `cs <name> <verb> --help` — same reasoning as the global form above,
     # including the -secrets exemption.
+    if [ -n "$launch_dir_only" ] && _is_help_flag "${2:-}"; then
+        return 0
+    fi
     case "${1:-}" in
         -secrets) ;;
         -*) if _is_help_flag "${2:-}"; then show_verb_help "$1"; return $?; fi ;;
     esac
     while [ $# -gt 0 ]; do
+        # A verb runs instead of claude, and --remote serves the session
+        # rather than opening claude here: no launch folder for either.
+        # code-sessions' own launch options open the session here too, under
+        # whichever engine, so they keep the launch folder.
+        if [ -n "$launch_dir_only" ]; then
+            case "$1" in
+                --force|--resume|-finish) ;;
+                --engine|--model|--effort|--approve-for-me|--native-approval) ;;
+                --fresh|--resume-conversation|--from-handoff) ;;
+                *) return 0 ;;
+            esac
+        fi
         case "$1" in
             --model|--effort)
                 [ $# -ge 2 ] || error "$1 needs a value"
@@ -710,6 +752,10 @@ main() {
                 error "Cannot resume: no recorded $engine conversation for $session_name. Use --fresh."
             fi
         fi
+    fi
+    if [ -n "$launch_dir_only" ]; then
+        _print_launch_dir "$session_dir"
+        return 0
     fi
 
     # The launch's own settings come from the session it opens: its file

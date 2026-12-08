@@ -229,7 +229,7 @@ function drawer($: Engine, on: On): (view: PanelView, key?: string) => Promise<{
 // the world's CLAUDE_SESSION_NAME) unless `hasSelf` is false.
 function viewOf(over: Partial<PanelView> & { hasSelf?: boolean; rows?: ConfigRow[]; porcelain?: string } = {}): PanelView {
   const { hasSelf = true, rows = MOD_ROWS, porcelain = GOLDEN, ...rest } = over
-  return { lines: linesOf(modRowsOf(rows), settingsOf(porcelain), new Map(), 'Mods'), selected: undefined, problems: [], columns: 58, bodyRows: 90, filter: '', hasField: true,
+  return { lines: linesOf(modRowsOf(rows), settingsOf(porcelain), new Map(), 'Mods'), selected: undefined, problems: [], columns: 58, bodyRows: 92, filter: '', hasField: true,
     session: hasSelf ? 'alpha' : undefined, version: VERSION, update: undefined, chooser: undefined, scope: 'session', ...rest }
 }
 
@@ -738,7 +738,7 @@ test('with an update pending, a second line in the masthead says which cs is ava
   // The pane goes on under it a line lower: under a one-line value and a
   // two-line description the chrome is nine lines above the rows and eight
   // below, in a body that holds every row.
-  const layout = await lines({ selected: 'cs:CS_STATUSLINE_LAYOUT', bodyRows: 91 })
+  const layout = await lines({ selected: 'cs:CS_STATUSLINE_LAYOUT', bodyRows: 93 })
   expect([layout.slice(4, 7), layout.length]).toEqual([field(58), 9 + GOLDEN_LINES + 8])
   // cs already at the pending version, as after an update installed from this
   // conversation, draws no update line; nothing pending draws none.
@@ -1063,7 +1063,7 @@ test('the window counts the chooser\'s lines, a picker with the ring on it open 
   const nine = edited('CS_REWRITE_PROVIDER', { 5: [...PROVIDERS, 'local'].join(',') })
   expect((await at('cs:CS_REWRITE_PROVIDER', 20, '', { porcelain: nine })).lines).toEqual([...top, at58('Provider', 'claude', true), ...picked('claude', PROVIDERS), '      … 1 more', options('Keep')])
   // In a tall body the chooser sits in the window under its row, the rows go on under it.
-  const tall = (await at('cs:CS_STATUSLINE_LAYOUT', 95)).lines
+  const tall = (await at('cs:CS_STATUSLINE_LAYOUT', 97)).lines
   expect(tall.slice(tall.indexOf(row) - 1, tall.indexOf(row) + 7))
     .toEqual([at58('Status line', '● on'), row, ...layout, at58('Segments', 'logo,session,notes,mail,git,model,ctx,limits')])
   expect(tall.length).toBe(8 + GOLDEN_LINES + 5 + 8)
@@ -1105,7 +1105,7 @@ test('the pane draws every colour but the brand\'s in a theme key, so the engine
 // ── The hooks, through the engine's own `$` ──────────────────────────────
 
 const BIN = '/opt/cs/bin/cs'
-const PANE_PROPS = { title: 'cs', isFocused: true, bodyColumns: 80, placement: 'inline', scroll: { offset: 0, bodyRows: 90 }, view: {} } as const
+const PANE_PROPS = { title: 'cs', isFocused: true, bodyColumns: 80, placement: 'inline', scroll: { offset: 0, bodyRows: 92 }, view: {} } as const
 const COMMAND = { command: 'cs', args: '', origin: { kind: 'composer' }, presentation: { columns: 80, isFullscreen: false } } as const
 const LIST = [BIN, '-config', 'list', '--porcelain']
 const ASK_VERSION = [BIN, '-version']

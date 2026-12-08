@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # Configuration
-VERSION="2026.12.1"
+VERSION="2026.12.2"
 # A relative CS_SESSIONS_ROOT names a directory under the one cs started in.
 # cs moves into a session before it launches claude, and claude's hooks, the
 # status line and cs-secrets read the variable from wherever they run, so it is
@@ -939,6 +939,68 @@ _cs_rotate_wrap_keys_answer_file() {
     printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/cs/option-keys"
 }
 
+# The startup file an interactive shell of the user's reads, where the line
+# that loads cs's shell function (cs -shell-init) belongs. zsh: .zshrc in
+# ZDOTDIR as zsh itself sets it, so a ZDOTDIR that .zshenv sets without
+# exporting counts. bash: ~/.bashrc, except on macOS, whose terminals start
+# login shells that read the first of ~/.bash_profile, ~/.bash_login and
+# ~/.profile; when that file sources ~/.bashrc, ~/.bashrc is still the one.
+_cs_shell_startup_file() {  # zsh|bash
+    local dir f
+    case "$1" in
+        zsh)
+            dir=$(zsh -c 'printf "%s\n" "${ZDOTDIR:-$HOME}"' < /dev/null 2> /dev/null | tail -n 1) || dir=""
+            [ -n "$dir" ] || dir="${ZDOTDIR:-$HOME}"
+            printf '%s\n' "$dir/.zshrc"
+            ;;
+        bash)
+            if [ "$(uname -s)" = Darwin ]; then
+                for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+                    [ -f "$f" ] || continue
+                    if grep -qsE '^[^#]*\.bashrc' "$f"; then
+                        printf '%s\n' "$HOME/.bashrc"
+                    else
+                        printf '%s\n' "$f"
+                    fi
+                    return 0
+                done
+                printf '%s\n' "$HOME/.bash_profile"
+            else
+                printf '%s\n' "$HOME/.bashrc"
+            fi
+            ;;
+    esac
+}
+
+# Whether startup file $1 runs cs -shell-init on a line that is not a comment.
+_cs_runs_shell_init() {  # file
+    grep -qsE '^[^#]*cs -shell-init' "$1"
+}
+
+# Whether an interactive zsh or bash of the user's loads cs's shell function:
+# the startup file it reads runs cs -shell-init, or, for a macOS login file
+# that sources ~/.bashrc, ~/.bashrc does. A line in a file the shell does
+# not read does not count.
+_cs_shell_loads_shell_init() {  # zsh|bash
+    local file
+    file=$(_cs_shell_startup_file "$1")
+    _cs_runs_shell_init "$file" && return 0
+    [ "$1" = bash ] && [ "$(uname -s)" = Darwin ] && [ "$file" = "$HOME/.bashrc" ] || return 1
+    for file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$file" ] || continue
+        _cs_runs_shell_init "$file"
+        return
+    done
+    return 1
+}
+
+# Where the installer records a no to its offer of the cs -shell-init line;
+# cs -uninstall removes it.
+_cs_shell_init_declined_file() {
+    printf '%s
+' "${XDG_CONFIG_HOME:-$HOME/.config}/cs/shell-init-declined"
+}
+
 # Whether a keybindings file has the shape cs reads and merges into: one JSON
 # object whose "bindings" is an array of context blocks, each an object whose
 # own "bindings", when present, is an object. Slurped, so a file holding two
@@ -1116,6 +1178,7 @@ CS_KNOWN_SHA256=(
     0304ba31d57c74adcd5405e163235489dea1c81b0a662aa47eeb9cd199d7c817
     031d1f1d3bc28b555ef2dcb0bbdd57df2d5819b800a01d0384d017335d299d14
     0321362c2f76929b668bb632546f2a2b9e1cb36b8f120dee5ed03ef891fc5114
+    040a8e113cb8bb934ee9dd46c5e9009b218becb0c1d242e197d027aca21b3401
     0428a8eeb58089c168c6328dcc436de9cbb39257c6d67fcdfc8a8adfcd6269a2
     0482cb10fb7f9b2b7414be54b7cc06be725c213e641baa506ce6e7edc5055bd1
     054454213cef99daeec0a56bc2b39496b7044e46795b0fca29be59101941e18a
@@ -1875,6 +1938,7 @@ CS_KNOWN_SHA256=(
     d4a7e30bede82be253fea1e31cfe0bd89abcc43512111fda0e42943cbf130065
     d4d6d9909fb1266f35744866622d53beb4c9a3ad5919b6cd162d681cd0edba4f
     d4e0ffbf1542acc1ce2a824d7056878edce1058ffeb6bb3fc4183b339191c4d9
+    d6308d08b3709634ff82c260535ae77ccce3aa8344e2c9e01429a43d331ec632
     d682b1b96a1940550b86d3c609d06b7cf22cef6d859431563ba425aecf37bd1f
     d6949d7b397a87156042934b0c0d93f1f92f9952bdee7beec365d0fc450185d0
     d6a92b92050fe3d3c3ea6c587a7885b02a8e649f0ee44d4e2755e1f0c6706819
@@ -1883,6 +1947,7 @@ CS_KNOWN_SHA256=(
     d854318f33be26afd52a10224f342085ae95eb268f5ad1e8d0fc673a47dbc15a
     d884bc6e9f8a3b8e2970f4e77b5f9b4fb415176b00b3e085aac43e4ac409b906
     d9155d4699501bea35ca483d40906151e32c4a1b4bca94132ecc0fe983edf89b
+    d9cd57929b4f8a3d3b3c456fff08c20be36163a7b78768dbc54ca30f20f8bd75
     d9e699d128a419a9a2922bbf5ec63dbc52126f98f1d57b4ed2bd64c9b08ebf7a
     d9ec87d4bff7412166ff457038db0e978c4017a75b47e0dd25d49fa2b8ca0f72
     daa3a9531a1d700bb2a58ffa169a843c60d1cb4d68366c840830e368cb92871f
@@ -4711,6 +4776,7 @@ Commands:
   -config reset [--yes]  Remove every setting from this machine's file; asks first unless --yes
   <name> -config list|get|set|unset|reset  The same for <name>'s own .cs/local/config, which outranks this machine's
   -detect-theme       Show the detected terminal theme (light|dark)
+  -shell-init         Print the shell function that moves your shell into the folder of the session cs <name> opens (cs -update in a terminal offers to add eval "\$(command cs -shell-init)" to the startup file your shell reads)
   -tui                Open the interactive session manager (bare 'cs' does too)
   -list, -ls          List sessions (--tag <tag> filters; --archived shows only archived)
   -adopt <name> [--engine claude|codex|antigravity]  Adopt current directory as a session (--yes re-adopts orphaned records without asking)
@@ -5620,13 +5686,14 @@ _check_revocation_carry_forward() {
 offer_update_at_launch() {  # create_confirmed, "$@": this launch's arguments
     local create_confirmed="$1"
     shift
+    [ -z "${CS_UPDATE_PROMPTED:-}" ] || UPDATE_OFFER_ASKED=1
+    # The relaunch's mark is for this cs alone: claude, and a cs started from
+    # its session, never see it, so they ask their questions as usual.
+    local prompted="${CS_UPDATE_PROMPTED:-}"
+    unset CS_UPDATE_PROMPTED
     [ -n "$UPDATE_AVAILABLE" ] || return 0
     [ "${CS_FORK:-}" != code-sessions ] && [ -z "${CODE_SESSIONS_HOME:-}" ] || return 0
-    if [ "${CS_UPDATE_PROMPTED:-}" = "$UPDATE_AVAILABLE" ]; then
-        unset CS_UPDATE_PROMPTED
-        return 0
-    fi
-    unset CS_UPDATE_PROMPTED
+    [ "$prompted" != "$UPDATE_AVAILABLE" ] || return 0
     local declined=""
     if [ -f "$UPDATE_DECLINED" ]; then
         IFS= read -r declined < "$UPDATE_DECLINED" || true
@@ -5647,6 +5714,7 @@ offer_update_at_launch() {  # create_confirmed, "$@": this launch's arguments
         "${RELEASES_BASE}/download/v${UPDATE_AVAILABLE}/SHA256SUMS.sig" -o /dev/null 2>/dev/null \
         || return 0
     local answer=""
+    UPDATE_OFFER_ASKED=1
     printf '\n  %bcs %s is available%b %b(you have %s)%b. Update now? %b[y/N]%b %b›%b ' \
         "$BOLD$GREEN" "$UPDATE_AVAILABLE" "$NC" "$DIM" "$VERSION" "$NC" "$DIM" "$NC" "$GOLD" "$NC"
     IFS= read -rsn1 answer || answer=""
@@ -6021,6 +6089,11 @@ UPDATE_DECLINED="${CS_CACHE_DIR:-$HOME/.cache/cs}/update-declined"
 # launch's exports in lib/75-launch.sh.
 # shellcheck disable=SC2034
 UPDATE_DECLINED_PENDING=""
+# Set when this launch asked the update offer, here or in the cs that
+# relaunched into this one: the offer reads one key, so the Enter typed after
+# it is still waiting, and _confirm_new_session must not take it as a yes.
+# shellcheck disable=SC2034  # read by _confirm_new_session in lib/65-sessions.sh
+UPDATE_OFFER_ASKED=""
 
 check_update_notify() {
     # Opt out of the network check + cache write (tests set this so a session
@@ -20751,27 +20824,37 @@ _closest_session_names() {  # name
 # a pipe create as they always have, and so do a window cs opened for -spawn
 # or --remote (_cs_tmux_window marks one) and a name the picker asked about
 # already, for which main sets <no_question>. The answer is a
-# line, y or Y creating. An empty line is no answer and the question shows
-# again: the update offer before it (offer_update_at_launch) reads one key,
-# and the Enter a person presses after that key must not answer this one.
-# Any other answer, or input that ends, exits 0 having created nothing.
+# line, y, Y or an empty line creating. On a launch the update offer asked
+# (UPDATE_OFFER_ASKED), an empty line is no answer and the question shows
+# again: the offer reads one key, and the Enter a person presses after that
+# key must not answer this one. Any other answer, or input that ends, exits 0
+# having created nothing.
 _confirm_new_session() {  # name, no_question
     cs_interactive && [ -z "$2" ] || return 0
     local close n answer=""
     close=$(_closest_session_names "$1")
+    printf '\n  %b%s%b  No session named %b%s%b\n\n' \
+        "$ORANGE" "$ICON_LOGO" "$NC" "$BOLD$WHITE" "$1" "$NC" >&2
     if [ -n "$close" ]; then
-        printf "No session named '%s'. Closest existing sessions:\n" "$1" >&2
+        printf '    %bclosest existing sessions%b\n' "$DIM" "$NC" >&2
         while IFS= read -r n; do
-            printf '  %s\n' "$n" >&2
+            printf '    %b%s%b\n' "$WHITE" "$n" "$NC" >&2
         done <<< "$close"
+        echo >&2
     fi
+    local keys="[Y/n]"
+    [ -z "$UPDATE_OFFER_ASKED" ] || keys="[y/n]"
     while :; do
-        [ ! -t 0 ] || printf "Create new session '%s'? %b[y/n]%b %b›%b " "$1" "$DIM" "$NC" "$GOLD" "$NC" >&2
+        [ ! -t 0 ] || printf '    Create %b%s%b?  %b%s%b %b›%b ' \
+            "$BOLD$WHITE" "$1" "$NC" "$DIM" "$keys" "$NC" "$GOLD" "$NC" >&2
         read -r answer || { answer=""; break; }
+        if [ -z "$answer" ] && [ -z "$UPDATE_OFFER_ASKED" ]; then
+            answer=y
+        fi
         [ -z "$answer" ] || break
     done
     if [[ ! "$answer" =~ ^[Yy]$ ]]; then
-        info "Session '$1' was not created." >&2
+        printf "    %bSession '%s' was not created.%b\n" "$DIM" "$1" "$NC" >&2
         exit 0
     fi
 }
@@ -21535,6 +21618,81 @@ cmd_live() {
     if [ "$others" -eq 0 ]; then
         echo "No other live cs sessions."
     fi
+}
+# The folder claude starts in when cs opens the session at <session_dir>, an
+# adopted session's link followed; nothing when no session is there yet.
+_print_launch_dir() {  # session_dir
+    is_session_dir "$1" || return 0
+    if [ -L "$1" ]; then
+        _resolve_symlink_dir "$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+# cs -pick (hidden: asked by the function cs -shell-init prints): run the
+# picker and print its answer, the one run_tui reads, instead of opening it:
+# the session on the first line, then one word of its arguments per line, and
+# nothing when the user quits. The function moves the shell into that
+# session's folder before it opens it. With no picker installed, the help bare
+# cs shows instead goes to stderr and nothing is printed.
+cmd_pick() {
+    local tui_bin
+    if ! tui_bin="$(_tui_bin)"; then
+        show_help >&2
+        return 0
+    fi
+    # As run_tui: the picker gets the terminal's light or dark palette.
+    _export_term_theme
+    CS_TERM_THEME="${CS_TERM_THEME:-}" CS_VERSION="$VERSION" CS_BIN="$0" "$tui_bin"
+}
+
+# A program cannot move the shell that started it, so cs hands that shell a
+# function to load: eval "$(command cs -shell-init)" in the startup file the
+# shell reads, which the installer offers to add.
+# The function asks cs -launch-dir where a launch would open, before claude
+# starts (a terminal opens a new pane or tab in its shell's folder, not in
+# claude's) and again after it exits (a session the run created). Bare cs on
+# a terminal asks cs -pick for the picker's answer and opens it the same way,
+# telling cs the picker already asked before naming a new session. The body
+# runs the same in zsh and bash. Defined with `function cs`, which no alias
+# named cs rewrites as the eval reads it; a relative CS_SESSIONS_ROOT is read
+# against the shell's folder, so the move would change which root cs opens,
+# and the function then only runs cs. Every status is caught, so zsh's
+# ERR_RETURN never ends the function before cs runs or the shell moves.
+cmd_shell_init() {
+    [ $# -eq 0 ] || error "Usage: cs -shell-init (takes no arguments; cs -update in a terminal offers to add eval \"\$(command cs -shell-init)\" to the startup file your shell reads)"
+    cat <<'EOF'
+# cs shell integration, from cs -shell-init: cs <name> moves this shell into
+# the session's folder before claude starts and after it exits.
+function cs {
+    local dir rc choice line confirmed=""
+    case "${CS_SESSIONS_ROOT:-/}" in
+        /*) ;;
+        *) command cs "$@"; return ;;
+    esac
+    if [ $# -eq 0 ] && [ -t 1 ]; then
+        choice=$(command cs -pick) || return
+        [ -n "$choice" ] || return 0
+        while IFS= read -r line; do
+            [ -z "$line" ] || set -- "$@" "$line"
+        done <<CS_PICK
+$choice
+CS_PICK
+        confirmed=1
+    fi
+    dir=$(command cs -launch-dir "$@" 2>/dev/null) || dir=""
+    if [ -n "$dir" ] && ! [ "$PWD" -ef "$dir" ]; then
+        builtin cd -- "$dir" || :
+    fi
+    _CS_CREATE_CONFIRMED=$confirmed command cs "$@" && rc=0 || rc=$?
+    dir=$(command cs -launch-dir "$@" 2>/dev/null) || dir=""
+    if [ -n "$dir" ] && ! [ "$PWD" -ef "$dir" ]; then
+        builtin cd -- "$dir" || :
+    fi
+    return "$rc"
+}
+EOF
 }
 # Strip the statusLine registration when (and only when) it points at
 # cs-statusline; a status line the user configured themselves is left alone.
@@ -31295,7 +31453,7 @@ run_uninstall() {
         info "Removed cs-subagent-statusline registration from settings.json"
     fi
 
-    rm -f "$(_statusline_declined_marker)" "$(_cs_tips_record_file)"
+    rm -f "$(_statusline_declined_marker)" "$(_cs_tips_record_file)" "$(_cs_shell_init_declined_file)"
 
     fi
 
@@ -31436,6 +31594,16 @@ run_uninstall() {
         if [ -f "$zsh_dir/_cs" ] || [ -L "$zsh_dir/_cs" ]; then
             rm -f "$zsh_dir/_cs"
             info "Removed $zsh_dir/_cs"
+        fi
+    done
+
+    # The line that loads cs's shell function is in the user's own startup
+    # file, which uninstall does not edit. With cs gone, each new shell would
+    # print an error for it, so name the file and the line.
+    local rc_file
+    for rc_file in "$(_cs_shell_startup_file zsh)" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        if _cs_runs_shell_init "$rc_file"; then
+            warn "$rc_file still runs cs -shell-init: remove that line (and the \"# cs:\" line above it, if there), or each new shell prints an error."
         fi
     done
 
@@ -31637,12 +31805,25 @@ main() {
     # walked-in front end and declines to clear its own lock. cs never reads the
     # variable, so dropping it here costs nothing and covers every exec path.
     unset CS_RESOLVED_FROM
-    # Set only on the cs run_tui hands the picker's choice to: the picker
-    # asked before it named a new session, so this launch does not ask again.
+    # Set on the cs run_tui hands the picker's choice to, and by the function
+    # cs -shell-init prints on the launch of the choice cs -pick printed (empty
+    # on any other launch): the picker asked before it named a new session,
+    # so this launch does not ask again.
     # Read once here and kept from everything this run starts, save the
     # relaunch an accepted update ends with (offer_update_at_launch).
     local create_confirmed="${_CS_CREATE_CONFIRMED:-}"
     unset _CS_CREATE_CONFIRMED
+
+    # cs -launch-dir <arguments> (hidden: asked by the function cs -shell-init
+    # prints): read <arguments> exactly as a launch reads them, and print the
+    # folder claude would start in when they open an existing session in this
+    # terminal, opening nothing. Anything else prints nothing: a new name, a
+    # verb, --remote, the picker. A name cs refuses fails as the launch would.
+    local launch_dir_only=""
+    if [ "${1:-}" = "-launch-dir" ]; then
+        launch_dir_only="true"
+        shift
+    fi
 
     # A launcher that composes `<binary> -- <operands>` hands cs the POSIX
     # end-of-options separator, which the unknown-verb arm read as a command
@@ -31652,6 +31833,7 @@ main() {
     fi
 
     if [ $# -eq 0 ]; then
+        [ -z "$launch_dir_only" ] || return 0
         if [ -t 1 ]; then
             # Bare cs is the picker everywhere, a session directory included;
             # `cs .` is the explicit way to open the session you stand in.
@@ -31671,6 +31853,10 @@ main() {
     fi
 
     local cmd="$1"
+
+    if [ -n "$launch_dir_only" ]; then
+        case "$cmd" in -*) return 0 ;; esac
+    fi
 
     # `cs <verb> --help` before the arms: each one resolves a session or parses
     # its own arguments first, so the flag would arrive as data. -secrets is
@@ -31718,6 +31904,15 @@ main() {
                 adopt_session "$@"
             fi
             return 0
+            ;;
+        -shell-init)
+            shift
+            cmd_shell_init "$@"
+            return 0
+            ;;
+        -pick) # hidden: asked by the function cs -shell-init prints
+            cmd_pick
+            return $?
             ;;
         -complete) # hidden: shell-completion plumbing, not a user-facing command
             cmd_complete "${2:-}"
@@ -31934,11 +32129,26 @@ main() {
     fi
     # `cs <name> <verb> --help` — same reasoning as the global form above,
     # including the -secrets exemption.
+    if [ -n "$launch_dir_only" ] && _is_help_flag "${2:-}"; then
+        return 0
+    fi
     case "${1:-}" in
         -secrets) ;;
         -*) if _is_help_flag "${2:-}"; then show_verb_help "$1"; return $?; fi ;;
     esac
     while [ $# -gt 0 ]; do
+        # A verb runs instead of claude, and --remote serves the session
+        # rather than opening claude here: no launch folder for either.
+        # code-sessions' own launch options open the session here too, under
+        # whichever engine, so they keep the launch folder.
+        if [ -n "$launch_dir_only" ]; then
+            case "$1" in
+                --force|--resume|-finish) ;;
+                --engine|--model|--effort|--approve-for-me|--native-approval) ;;
+                --fresh|--resume-conversation|--from-handoff) ;;
+                *) return 0 ;;
+            esac
+        fi
         case "$1" in
             --model|--effort)
                 [ $# -ge 2 ] || error "$1 needs a value"
@@ -32300,6 +32510,10 @@ main() {
                 error "Cannot resume: no recorded $engine conversation for $session_name. Use --fresh."
             fi
         fi
+    fi
+    if [ -n "$launch_dir_only" ]; then
+        _print_launch_dir "$session_dir"
+        return 0
     fi
 
     # The launch's own settings come from the session it opens: its file
