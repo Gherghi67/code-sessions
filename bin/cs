@@ -23789,17 +23789,16 @@ _claude_launch_args() {  # session_name, launch_prompt, site arguments...
     shift 2
     _CS_CLAUDE_ARGS=()
     _unattended_add_rails "$name"
-    local arg skip=""
-    for arg in ${CS_NATIVE_LAUNCH_ARGS[@]+"${CS_NATIVE_LAUNCH_ARGS[@]}"}; do
-        if [ -n "$skip" ]; then
-            skip=""
-            continue
+    # _cs_native_launch_options builds Claude's options as option-value
+    # pairs, so they are walked pair by pair: a value that reads like an
+    # option (a model named --permission-mode) is never taken for one.
+    local -a native=(${CS_NATIVE_LAUNCH_ARGS[@]+"${CS_NATIVE_LAUNCH_ARGS[@]}"})
+    local i=0
+    while [ "$i" -lt "${#native[@]}" ]; do
+        if [ "${native[$i]}" != --permission-mode ] || ! _unattended_rails_on "$name"; then
+            _CS_CLAUDE_ARGS+=("${native[@]:$i:2}")
         fi
-        if [ "$arg" = --permission-mode ] && _unattended_rails_on "$name"; then
-            skip=1
-            continue
-        fi
-        _CS_CLAUDE_ARGS+=("$arg")
+        i=$((i + 2))
     done
     _CS_CLAUDE_ARGS+=("$@")
     case "$prompt" in

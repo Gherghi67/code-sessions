@@ -2002,6 +2002,13 @@ test_a_going_run_takes_the_launch_options_after_its_rails() {
     want="$rails<--model><opus><--effort><high><--name><"
     assert_eq "$want" "${line:0:${#want}}" "the rails, then the model and the effort" || return 1
     assert_eq "1" "$(grep -o '<--permission-mode>' <<< "$line" | wc -l | tr -d ' ')" "one --permission-mode, the rails'" || return 1
+    # The options are read pair by pair: a value that reads like an option
+    # is passed as the value it is.
+    : > "$TEST_TMPDIR/claude-args"
+    out=$("$CS_BIN" base@feat --model --permission-mode --effort high <<< "" 2>&1) || { echo "  the reopen failed: $out"; return 1; }
+    line=$(head -1 "$TEST_TMPDIR/claude-args")
+    want="$rails<--model><--permission-mode><--effort><high><--name><"
+    assert_eq "$want" "${line:0:${#want}}" "a model named --permission-mode stays the model" || return 1
     printf 'parked\n' > "$(RUN)/state"
     : > "$TEST_TMPDIR/claude-args"
     out=$("$CS_BIN" base@feat --approve-for-me <<< "" 2>&1) || { echo "  the open after the run failed: $out"; return 1; }
