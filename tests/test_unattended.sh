@@ -321,6 +321,33 @@ CASES
     _nothing_staged || { echo "  a refused spawn staged a seed"; return 1; }
 }
 
+# code-sessions keeps more of what it acts on outside the sessions root: the
+# retire stages a base's Stop hook runs, in its cache folder, and the
+# configuration Claude Code (CLAUDE_CONFIG_DIR in the profile), Codex and
+# Antigravity read hooks from. A ## Sandbox folder over any of them is
+# refused too.
+test_spawn_unattended_refuses_a_sandbox_folder_over_code_sessions_roots() {
+    local brief="$TEST_TMPDIR/brief.md" err item why env
+    while IFS='|' read -r env item why; do
+        [ -n "$item" ] || continue
+        _unattended_brief "$brief"
+        awk -v item="$item" '$0 == "- ~/.npm" { print "- " item; next } { print }' "$brief" > "$brief.cut" && mv "$brief.cut" "$brief"
+        # shellcheck disable=SC2086  # env holds VAR=value words or nothing
+        err=$(env $env CLAUDE_SESSION_NAME=base "$CS_BIN" -spawn base@feat --brief "$brief" --unattended 2>&1 >/dev/null) \
+            && { echo "  the folder $item was accepted ($env)"; return 1; }
+        assert_eq "Error: cs -spawn --unattended: the ## Sandbox folder '$item' in $brief $why" "$err" "$item ($env)" || return 1
+    done <<CASES
+|~/.cache|holds $HOME/.cache/cs, which the run's shell must not write; list a folder apart from it
+|~/.cache/cs/retire|lies inside $HOME/.cache/cs, which the run's shell must not write; list a folder apart from it
+CS_CACHE_DIR=$TEST_TMPDIR/cache/cs|$TEST_TMPDIR/cache|holds $TEST_TMPDIR/cache/cs, which the run's shell must not write; list a folder apart from it
+CLAUDE_CONFIG_DIR=$TEST_TMPDIR/profile/.claude|$TEST_TMPDIR/profile/.claude/hooks|lies inside $TEST_TMPDIR/profile/.claude, which the run's shell must not write; list a folder apart from it
+CODEX_HOME=$TEST_TMPDIR/profile/.codex|$TEST_TMPDIR/profile/.codex|is $TEST_TMPDIR/profile/.codex, which the run's shell must not write; list a folder apart from it
+|~/.codex|is $HOME/.codex, which the run's shell must not write; list a folder apart from it
+|~/.gemini/config/plugins|lies inside $HOME/.gemini, which the run's shell must not write; list a folder apart from it
+CASES
+    _nothing_staged || { echo "  a refused spawn staged a seed"; return 1; }
+}
+
 # A wh call leaves the sandbox, and Claude Code lets a compound command out
 # when each of its simple commands matches an excludedCommands entry, so an
 # ## Allowed commands pattern that could admit a wh call (its text up to the
@@ -3274,6 +3301,7 @@ run_test test_spawn_unattended_needs_a_feature_name_a_brief_and_no_task
 run_test test_spawn_unattended_refuses_a_brief_with_no_done_when_items
 run_test test_spawn_unattended_refuses_a_sandbox_item_that_is_no_host_or_folder
 run_test test_spawn_unattended_refuses_a_sandbox_folder_over_cs_or_claude_code
+run_test test_spawn_unattended_refuses_a_sandbox_folder_over_code_sessions_roots
 run_test test_spawn_unattended_refuses_a_wh_pattern_that_could_chain
 run_test test_spawn_unattended_refuses_a_leftover_run_folder
 run_test test_spawn_unattended_refuses_a_leftover_feature_branch

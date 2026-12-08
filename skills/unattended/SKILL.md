@@ -221,8 +221,10 @@ goal needs. The folders outside the worktree it may write (`/path` or
 `~/.cargo`. GitHub stays denied whatever the list says. A registry listed
 here, with a token readable on this machine, lets `npm publish` through the
 sandbox: the guard refuses only its plain form. `cs -spawn` refuses a folder
-that is, holds or lies inside the sessions root, the cs hooks folder or
-`~/.claude`, and one with a `..` component or a wildcard.
+that is, holds or lies inside the sessions root, the cs hooks folder,
+`~/.claude` (or the profile's `CLAUDE_CONFIG_DIR`), cs's cache folder
+`~/.cache/cs` (list `~/.cache/pip`, not `~/.cache`), `~/.codex` or `~/.gemini`,
+and one with a `..` component or a wildcard.
 
 Write the draft to a file of its own in this session's `.cs/local/`, the
 machine-local folder git ignores, inside this conversation's working

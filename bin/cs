@@ -15041,8 +15041,15 @@ _unattended_physical_path() {  # absolute path
 # refused, compared through links and without regard to case (the Mac's file
 # system ignores it); and a .. component, whose meaning a link can change, or
 # a wildcard, which the sandbox could read as a pattern over any of them.
+# code-sessions adds what else it acts on or another engine runs: its cache
+# folder, where a /finish retire stages what a base's Stop hook runs, the
+# Claude config folder a profile names (CLAUDE_CONFIG_DIR), and the homes
+# Codex and Antigravity read their hooks from.
 _unattended_sandbox_folder_refusal() {  # item
     local folder="$1" root f r
+    local -a roots=("$SESSIONS_ROOT" "$HOOKS_DEPLOY_DIR" "$HOME/.claude"
+        "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CS_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cs}"
+        "${CS_CODEX_SHARED_HOME:-${CODEX_HOME:-$HOME/.codex}}" "$HOME/.codex" "$HOME/.gemini")
     case "$folder" in \~/*) folder="$HOME/${folder#\~/}" ;; esac
     case "/$folder/" in
         */../*) printf 'has a .. component; name the folder without one\n'; return 0 ;;
@@ -15052,7 +15059,7 @@ _unattended_sandbox_folder_refusal() {  # item
     esac
     f=$(_unattended_physical_path "$folder") \
         || { printf 'cannot be resolved; name a folder cs can enter\n'; return 0; }
-    for root in "$SESSIONS_ROOT" "$HOOKS_DEPLOY_DIR" "$HOME/.claude"; do
+    for root in "${roots[@]}"; do
         r=$(_unattended_physical_path "$root") || r="$root"
         shopt -s nocasematch
         if [[ "$f/" == "$r/" ]]; then
