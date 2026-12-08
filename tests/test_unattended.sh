@@ -1591,11 +1591,18 @@ STUB
     _unattended_brief "$TEST_TMPDIR/brief.md"
     _spawn_unattended base@feat "$TEST_TMPDIR/brief.md" > /dev/null 2>&1 || { echo "  cs -spawn --unattended failed"; return 1; }
     token=$(sed -n 1p "$CS_SESSIONS_ROOT/.spawn/base@feat.seed")
-    err=$(CS_SPAWN_TOKEN="$token" "$CS_BIN" base@feat <<< "" 2>&1 > /dev/null) && { echo "  the open hid claude's failure"; return 1; }
-    assert_output_not_contains "$err" "did not start" "the open's end is not reported as the run's start: $err" || return 1
+    local rc=0
+    err=$(CS_SPAWN_TOKEN="$token" "$CS_BIN" base@feat <<< "" 2>&1 > /dev/null) || rc=$?
+    assert_eq "1" "$rc" "the open ends with claude's failure" || return 1
+    assert_eq "" "$err" "cs adds nothing to claude's failure: the open's end is not reported as the run's start" || return 1
     assert_eq "1" "$(wc -l < "$TEST_TMPDIR/claude-args" | tr -d ' ')" "claude started once" || return 1
     assert_eq "running" "$(cat "$(RUN)/state")" "the run stays running" || return 1
     assert_eq "" "$(_mail_bodies "$mail")" "nobody is mailed" || return 1
+    err=$("$CS_BIN" base@feat <<< "" 2>&1 > /dev/null) && { echo "  the next open went on under additionalDirectories"; return 1; }
+    assert_eq "Error: base@feat: the unattended run is running, and Claude Code's settings file $HOME/.claude/settings.json sets permissions.additionalDirectories, which Claude Code applies beside the run's settings and so weakens its sandbox. Remove it, then reopen." \
+        "$(printf '%s\n' "$err" | tail -1)" "the next open is refused over the setting claude left" || return 1
+    assert_eq "1" "$(wc -l < "$TEST_TMPDIR/claude-args" | tr -d ' ')" "claude does not start again" || return 1
+    assert_eq "running" "$(cat "$(RUN)/state")" "the run still reads running" || return 1
 }
 
 # In the spawn's own window nobody is there to fix what a refusal of the
