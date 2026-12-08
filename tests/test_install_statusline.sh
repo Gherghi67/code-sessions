@@ -11,6 +11,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/test_lib.sh"
 
 INSTALL_SH="$SCRIPT_DIR/../install.sh"
+# The installer writes cs's Antigravity hook where agy is installed. A real
+# agy on the developer's PATH must not decide what an install writes, so agy
+# is absent unless a test names a fake one (as in test_install.sh).
+export AGY_BIN="${TMPDIR:-/tmp}/cs-test-install-no-agy"
 # The installer's rotate/wrap keys question, as an expect -re pattern.
 _ROTATE_WRAP_ASK_RE='Ctrl\+X R.*\[y/n\]'
 # The installer's offer to add the cs -shell-init line, as an expect -re pattern.
