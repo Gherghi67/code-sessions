@@ -1986,6 +1986,30 @@ test_remote_is_refused_while_the_run_is_going() {
     assert_eq "" "$(cat "$TEST_TMPDIR/claude-args")" "nothing starts" || return 1
 }
 
+# code-sessions' own launch options reach a going run's claude after its
+# rails: the model and the effort as given, and no permission mode, so
+# --approve-for-me cannot override the rails' bypassPermissions. Once the
+# run has ended, the open passes the approval through.
+test_a_going_run_takes_the_launch_options_after_its_rails() {
+    local out rails line want
+    _deploy_rail_files
+    _claude_records_its_args
+    out=$(_start_run) || { echo "  $out"; return 1; }
+    : > "$TEST_TMPDIR/claude-args"
+    out=$("$CS_BIN" base@feat --model opus --effort high --approve-for-me <<< "" 2>&1) || { echo "  the reopen failed: $out"; return 1; }
+    rails=$(_rails)
+    line=$(head -1 "$TEST_TMPDIR/claude-args")
+    want="$rails<--model><opus><--effort><high><--name><"
+    assert_eq "$want" "${line:0:${#want}}" "the rails, then the model and the effort" || return 1
+    assert_eq "1" "$(grep -o '<--permission-mode>' <<< "$line" | wc -l | tr -d ' ')" "one --permission-mode, the rails'" || return 1
+    printf 'parked\n' > "$(RUN)/state"
+    : > "$TEST_TMPDIR/claude-args"
+    out=$("$CS_BIN" base@feat --approve-for-me <<< "" 2>&1) || { echo "  the open after the run failed: $out"; return 1; }
+    line=$(head -1 "$TEST_TMPDIR/claude-args")
+    want="<cap=><--permission-mode><auto><--name><"
+    assert_eq "$want" "${line:0:${#want}}" "with the run ended, the approval goes through" || return 1
+}
+
 # code-sessions: the run's rails are Claude Code's sandbox, guard and hooks,
 # so while the run is going the session opens under Claude alone, whichever
 # way another engine was asked for: --engine, or the engine the session's
@@ -3351,6 +3375,7 @@ run_test test_launch_refuses_a_seed_over_a_recorded_run
 run_test test_the_seed_preview_lists_the_runs_goal_and_tasks
 run_test test_a_guard_that_is_not_executable_stops_the_open
 run_test test_remote_is_refused_while_the_run_is_going
+run_test test_a_going_run_takes_the_launch_options_after_its_rails
 run_test test_another_engine_is_refused_while_the_run_is_going
 run_test test_settle_refuses_a_switch_while_the_run_is_going
 run_test test_guard_approves_a_listed_command_when_claude_code_asks
