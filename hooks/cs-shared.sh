@@ -470,6 +470,23 @@ cs_handoff_dir() {  # meta_dir
     fi
 }
 
+# True when a handoff file's YAML frontmatter (line 1 "---" through the next
+# "---") carries status: unconsumed. Scoped to the frontmatter so a body that
+# quotes the contract line flush-left, as the rotate skill's own doc does,
+# cannot match. The launch path, the SessionStart hook and the Stop hook's
+# drain all ask it of the handoff the pending-handoff marker names.
+_handoff_is_unconsumed() {  # handoff_file
+    awk '
+        NR==1 {
+            if ($0 != "---") { rc=1; closed=1; exit }
+            next
+        }
+        !closed && $0 == "---" { rc = (matched ? 0 : 1); closed=1; exit }
+        !closed && $0 == "status: unconsumed" { matched=1 }
+        END { if (!closed) rc=1; exit rc }
+    ' "$1" 2>/dev/null
+}
+
 # Names a tmux window after every cs session running in its panes: "cs: a | b",
 # in pane order, each name once. Under iTerm's tmux integration the window name
 # is the tab's title, and one window holds every pane of a tab, so a single
@@ -1841,6 +1858,36 @@ cs_mail_wake_from_clause() {
 cs_mail_wake_reason() {
     printf '%s' "Unread cross-session mail (${MAIL_UNREAD:-0})$(cs_mail_wake_from_clause). Run cs -msg to read it. Reply only if the message needs an answer; never reply merely to acknowledge. A task it carries is queued only by its cs -queue accept command, run after the user agrees."
 }
+
+# The lines of one `## <title>` section of a brief, its heading left out, up
+# to the next `## ` heading: read as cs -spawn reads a brief's headings
+# (_brief_sections), so a CR, a byte-order mark on the first line and trailing
+# blanks are dropped, and a `## ` line inside a ``` or ~~~ fence is text.
+# Blank lines are dropped. Nothing when the brief has no such section. Here
+# rather than beside _brief_sections because the unattended run's guard reads
+# its brief's ## Allowed commands too.
+cs_brief_section() {  # file, title
+    LC_ALL=C awk -v want="$2" '
+        NR == 1 { sub(/^\xef\xbb\xbf/, "") }
+        { sub(/\r$/, ""); sub(/[ \t]+$/, "") }
+        /^(```|~~~)/ { fence = !fence }
+        !fence && /^## / { on = (substr($0, 4) == want); next }
+        on && $0 != "" { print }
+    ' "$1"
+}
+
+# The list items of one section of a brief (cs_brief_section), one per line:
+# each line that starts with -, * or + and a blank, without that marker and
+# without one pair of backticks around the whole item. Any other line of the
+# section is prose, not an item.
+cs_brief_items() {  # file, title
+    cs_brief_section "$1" "$2" | LC_ALL=C awk '
+        /^[-*+][ \t]+/ {
+            sub(/^[-*+][ \t]+/, "")
+            if ($0 ~ /^`[^`]*`$/) $0 = substr($0, 2, length($0) - 2)
+            if ($0 != "") print
+        }'
+}
 # ABOUTME: cs's settings files: the allow-list of CS_* keys a file may set, the value checker, the
 # ABOUTME: KEY=value reader and the loader that fills unpinned keys. build.sh folds this into bin/cs and delivers it to hooks/cs-config.sh, hooks/cs-shared.sh and bin/cs-statusline.
 
@@ -1878,6 +1925,7 @@ _CS_CONFIG_SPEC=(
     'CS_ROTATE_FORCE_CTX|Rotation|Rotate on its own past %|text|force|-|80|now|applies by your next prompt|Context use past which cs rotates by itself after a 20 second countdown you can stop.'
     'CS_NO_ROTATION_WAKE|Rotation|Wake after /clear|flagoff|flag|-|off|/clear|applies at the next /clear or launch|After /clear on a handoff, the fresh conversation starts its next step without you typing.'
     'CS_ROTATION_KICK_DELAY|Rotation|Wake delay (s)|text|secs|-|2|now|applies at the next rotation|Seconds between tries to wake the fresh conversation after /clear; 0 tries once.'
+    'CS_ROTATE_DEADLINE|Rotation|Queue rotation wait (s)|text|secs|-|180|now|applies at the next rotation|Seconds a queue run waits for the /clear of its rotation before it goes on in the same conversation.'
     'CS_BAND_PROMPTS|Prompt bars|Prompt bars|flag|flag|-|off|now|applies by your next prompt|Draws a bar per prompt on the band above the prompt; a press on a bar scrolls the transcript to it.'
     'CS_BAND_PROMPT|Prompt bars|Named prompt|choice|enum|latest,read|latest|now|applies by your next prompt|The prompt the band names and draws thick: latest, the newest, or read, the one at the top of the screen.'
     'CS_BAND_BARS|Prompt bars|Most bars|text|num|-|10|now|applies by your next prompt|The most prompt bars the band draws; the prompts past them fold into a count at either end.'
@@ -1891,6 +1939,7 @@ _CS_CONFIG_SPEC=(
     'CS_NO_ITERM2|Terminal|iTerm2 features|flagoff|flag|-|off|now+launch|the tab title, the bell bounce and the iTerm reads of the bar: now. The iTerm tmux path of the launch: the next launch.|Uses iTerm2 for the tab title, a dock bounce when a turn ends and the theme of your profile.'
     'CS_NERD_FONTS|Terminal|Nerd Font glyphs|flag|flag|-|off|now|applies at the next cs command|Shows Nerd Font icons in cs banners and session lists; needs a Nerd Font in the terminal.'
     'CS_FILTER_CHAT|Terminal|Filter chat|flag|flag|-|off|now+launch|/filter-chat and its key: now. A change here or in a shell: the next launch.|Shows only your prompts and the replies from Claude in this session; its key or /filter-chat flips it.'
+    'CS_IMAGE_COLUMNS|Terminal|Picture width (columns)|text|imagecols|-|80|now|applies by your next prompt|The most columns a picture in a reply takes, from 8 to 180; its height scales with it.'
     'CS_NO_MAIL_WAKE|Mail|Wake on mail|flagoff|flag|-|off|now|applies when the next turn ends|Unread mail from another session takes a turn, so the exchange goes on without you typing.'
     'CS_MAIL_WAKE_MAX|Mail|Wakes in a row|text|num|-|5|now|applies when the next turn ends|How many turns mail may take in a row before it waits for a prompt from you.'
     'CS_NO_TASK_TOOLS|Launch|Task tools|flagoff|flag|-|off|launch|applies at the next launch|Gives Claude its task list tools on every model, for rotation, the queue and handoffs.'
@@ -1990,6 +2039,12 @@ _cs_config_check() {  # arm, choices, value
         num) case "$3" in ''|*[!0-9]*|????*) ;; *) return 0 ;; esac ;;
         ms|secs) case "$3" in ''|*[!0-9]*|????????*) ;; *) return 0 ;; esac ;;
         cols) case "$3" in ''|0*|*[!0-9]*|?????*) ;; *) return 0 ;; esac ;;
+        imagecols)
+            case "$3" in
+                ''|*[!0-9]*|????*) ;;
+                *) [ "$((10#$3))" -lt 8 ] || [ "$((10#$3))" -gt 180 ] || return 0 ;;
+            esac
+            ;;
         bytes)
             case "$3" in
                 ''|*[!0-9]*|????????????????*) ;;
@@ -2044,6 +2099,7 @@ _cs_config_why() {  # arm, choices
         ms) _CS_CONFIG_WHY="a whole number of milliseconds of 1 to 7 digits (0 skips the scan)" ;;
         secs) _CS_CONFIG_WHY="a whole number of seconds of 1 to 7 digits" ;;
         cols) _CS_CONFIG_WHY="a column count from 1 to 9999" ;;
+        imagecols) _CS_CONFIG_WHY="a whole number from 8 to 180" ;;
         bytes) _CS_CONFIG_WHY="a byte count above 0 of at most 15 digits" ;;
         force) _CS_CONFIG_WHY="off, 0 or a percentage from 1 to 100" ;;
         band) _CS_CONFIG_WHY="a palette name, brand, periwinkle, session, none or r;g;b" ;;

@@ -61,6 +61,52 @@ land_feature() {  # base task
     printf '%s\n' "$sha"
 }
 
+# The first name starting with <prefix> that <dir> lists after <entry>, or
+# nothing when it lists none there. ls -f gives the entries in the order the
+# filesystem hands them out, unsorted.
+_listed_after() {  # dir entry prefix
+    local listing
+    listing=$(ls -f "$1") || return 1
+    printf '%s\n' "$listing" | awk -v entry="$2" -v prefix="$3" '
+        $0 == entry { seen = 1; next }
+        seen && !found && index($0, prefix) == 1 { found = 1; print }'
+}
+
+# Put a directory git cannot delete into a worktree, where git worktree
+# remove reaches it only after deleting <entry>, a name at the worktree's
+# top. The removal deletes a directory's entries in the order the filesystem
+# lists them and stops at the first it cannot delete. One filesystem orders
+# the entries by a hash of their names and another by their age. So this
+# makes many directories, renames <entry> away and back where it lists after
+# them all, which makes it the youngest, and keeps one directory listed after
+# <entry>. What git cannot delete sits under a node_modules in it, which the
+# fixtures ignore and a retire leaves in the worktree.
+_undeletable_after() {  # wt entry
+    local wt="$1" entry="$2" n name holder
+    local -a names=() spare=()
+    for ((n = 1; n <= 4000; n++)); do names+=("vendor-$n"); done
+    (cd "$wt" && mkdir "${names[@]}") || return 1
+    holder=$(_listed_after "$wt" "$entry" vendor-) || return 1
+    if [ -z "$holder" ]; then
+        mv "$wt/$entry" "$wt/$entry.away" && mv "$wt/$entry.away" "$wt/$entry" || return 1
+        # The rename changed the ctime of a tracked file, which the index
+        # records.
+        git -C "$wt" update-index -q --refresh || return 1
+        holder=$(_listed_after "$wt" "$entry" vendor-) || return 1
+    fi
+    if [ -z "$holder" ]; then
+        echo "  FAIL: fixture: $wt lists none of ${#names[@]} directories after $entry"
+        return 1
+    fi
+    for name in "${names[@]}"; do
+        [ "$name" = "$holder" ] || spare+=("$name")
+    done
+    (cd "$wt" && rmdir "${spare[@]}") || return 1
+    mkdir -p "$wt/$holder/node_modules/pkg" || return 1
+    echo y > "$wt/$holder/node_modules/pkg/f"
+    chmod 555 "$wt/$holder/node_modules/pkg"
+}
+
 # Field positions in a -features --porcelain record.
 _feat_field() {  # line field_number
     printf '%s\n' "$1" | awk -F'\t' -v n="$2" '{print $n}'
@@ -1830,6 +1876,28 @@ test_stop_hook_retires_a_tracked_feature_after_its_close_writes_the_timeline() {
     assert_eq "1" "$(grep -c -F -- "- feature line $token" "$base_dir/$narrative")" "the narrative line is in the base once" || return 1
 }
 
+# Claude Code ends a Stop hook past its time limit by its process tree:
+# SIGTERM to the hook and to each process whose parent the hook is. The
+# staged retire the hook started has left that tree by then, and goes through.
+test_stop_hook_staged_retire_outlives_the_hooks_tree_kill() {
+    local base_dir stage sha pid run
+    base_dir=$(create_test_session_with_git "myproj")
+    { read -r stage; read -r sha; } < <(_staged_feature "$base_dir") || { echo "  FAIL: stage fixture"; return 1; }
+    rm -f "$CS_SESSIONS_ROOT/myproj@fix-auth/.cs/session.lock"
+    run="$(_retire_dir retire-runs "$base_dir")/fix-auth"
+    CS_TEST_KILL_AT=retire-started CS_TEST_KILL_SIG=TREE _base_stop "$base_dir" > /dev/null 2>&1
+    pid=$(cat "$run.run" 2>/dev/null || true)
+    assert_eq "1" "$(printf '%s' "$pid" | grep -cE '^[0-9]+$')" "fixture: the hook was cut off once the retire's run was on record" || return 1
+    wait_until _retire_run_ended "$pid"
+    assert_eq "retired fix-auth $sha" "$(cat "$run.out")" "the retire outlives the tree kill and goes through" || return 1
+    assert_not_exists "$CS_SESSIONS_ROOT/myproj@fix-auth" "worktree removed" || return 1
+}
+
+# True once the process of a staged retire's run has ended.
+_retire_run_ended() {  # pid
+    ! kill -0 "$1" 2>/dev/null
+}
+
 test_stop_hook_reports_a_staged_retire_the_entry_refuses_and_drops_the_stage() {
     local base_dir stage out wt="$CS_SESSIONS_ROOT/myproj@fix-auth"
     base_dir=$(create_test_session_with_git "myproj")
@@ -3275,6 +3343,7 @@ run_test test_features_reads_no_stage_the_stop_hook_would_not_run
 run_test test_stop_hook_leaves_a_staged_retire_while_the_feature_conversation_is_open
 run_test test_stop_hook_retires_a_staged_feature_once_its_conversation_closed
 run_test test_stop_hook_retires_a_tracked_feature_after_its_close_writes_the_timeline
+run_test test_stop_hook_staged_retire_outlives_the_hooks_tree_kill
 run_test test_stop_hook_reports_a_staged_retire_the_entry_refuses_and_drops_the_stage
 run_test test_stop_hook_of_a_teammate_leaves_a_staged_retire_alone
 run_test test_stop_hook_drops_an_unreadable_stage_and_says_so

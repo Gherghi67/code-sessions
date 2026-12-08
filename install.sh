@@ -201,6 +201,10 @@ CS_HOOKS=(
 # the hooks, never registered against an event. The prompt-rewriter scripts are
 # reached through $EDITOR, not through any hook event. The memory index guard
 # travels with the sweep skill to both engines.
+# unattended-guard.sh is registered only in an unattended run's own settings,
+# run/settings.json, which the launch writes; unattended-policy.md is the
+# system prompt file the launch hands that run's claude; unattended-check.sh
+# runs a run's checks, started by stop-blocks.sh in a session of its own.
 CS_HOOK_LIBS=(
     cs-resolve.sh
     cs-shared.sh
@@ -210,6 +214,9 @@ CS_HOOK_LIBS=(
     prompt-rewriter.sh
     prompt-rewriter-model.sh
     prompt-rewriter-vendor.sh
+    unattended-guard.sh
+    unattended-policy.md
+    unattended-check.sh
 )
 
 # Commands were migrated to engine-neutral skills.
@@ -237,6 +244,7 @@ CS_SKILLS=(
     switch
     finish
     feature
+    unattended
     write-as-me
     checkpoint
     summary
@@ -301,6 +309,7 @@ CS_SKILL_FILES=(
     finish/scripts/finish.sh
     finish/agents/openai.yaml   # Codex ignores disable-model-invocation; this is its switch
     switch/agents/openai.yaml   # the same switch for the switch skill: run only when the user asks
+    unattended/agents/openai.yaml  # and for unattended, which only the user starts
     sweep/scripts/memory-index-guard.sh
     sweep/scripts/cs-shared.sh  # build.sh's copy of hooks/cs-shared.sh, which the guard sources
 )
@@ -1245,6 +1254,7 @@ CS_KNOWN_SHA256=(
     107fb0561039282fa7c858037a3c368000b35c9e717ed6fc0213949f6c59fb1e
     10aa9a48cf58dcb6982f7dab143fc08b2a48b4ca9b1c655ef90dd25aae1f928c
     1107b6a28dd6b75e3b0231ce0f986692f67de1867f9e93055f2a339e37d71a16
+    1122a693aacdcdc34dd1fcde1096da303d22ec5ebf4875bce3b81f31b6c642f3
     113f23badc5b50d0b902b47f9814935335a2b208b8bb909ad85a9a25b3f93628
     11611d7d730cbaa0730ede5ab968c4c1a757d3b6db866ad3422b00bce97e29ce
     1237e35391769ac8ee3284a2203f37287bec86257907d732b6f71d4e6919eb00
@@ -1281,6 +1291,7 @@ CS_KNOWN_SHA256=(
     1a21027dbee067df945cc17aeb245d7073bb5a2e9c9ef6b0182148a8976a1456
     1a25e8c42a5002f8475847ed27895c542653f18685df1b6db2003c7681738776
     1a5634fd3257aa635b46cd6a3a57c7fb3dd4f69a2e4ef4d24cd1f767c0c5d7b2
+    1aeb49db67252dc8eb17c276a5913255da32b7bf4eeea35bd78f78866af9a29b
     1b34d81278b6b20a0cfdb6bb8bfae18510057b5bdee7e4ce165513b9716f5ba9
     1b4169fa144f6958dee9010282c15289aafb6898ddb06807777bb0129d4f9532
     1b4544e54e867948ddf52df6a22e489586f886c752d91e0fecde933fa6133d26
@@ -1401,6 +1412,7 @@ CS_KNOWN_SHA256=(
     399c7df8140efa2a67824693fa2e90c720ff98e00a72575243223c7857692add
     39e94a5b98088ed150d91f50de425cf9ab5d32c6af34833207bb19cd2e52a066
     3a2bd4a3d88bdb4c72b4a85d24120742fdb7fd81a16c610262d529bebe851d94
+    3a713400ba0a7d845fc59cfc97f9895f7ec36a5dc255435b22c5b4b5a3a3ac17
     3aa4385f65c2de8251df196a11907412ea44668e2ff64eb618f69a54cc6df091
     3af9dda496de47065b25d7e66bc8e5ed470eeea99b970f5764204ff3d14024be
     3b3164ac89cd9aa56b926debce880e0cec2726bae2c8ee7f5f98b1e73e1420df
@@ -1419,6 +1431,7 @@ CS_KNOWN_SHA256=(
     3dc17bb99560802f3257932ce64b7c6186f160e53ba884dec52394ca83890f80
     3dd4d548de914371e709655b353b303c6e290f7c42a99ce19a6ee9f1ea7cf614
     3df2e20f640de9b099a8c5c6801a06260d3916a2b94e55c2519e47ba47b1ee4e
+    3e1a556e756c0fdc07b9d0caf6944d5f09403f313a79ee75a852c0790cec438a
     3e7a61a2fdfd10fbbd9ffe90b283ea62b2c2775c1eea0052697f31a8a74742e1
     3ed00e68ac1111cf0db71f672e97f68b89cf98725e617ba7ba4915bcd866ddd1
     3eeac7bb07e1ce70889cdb5dc1cbdfd16115390ffecc414a699ce99166dd40b1
@@ -1533,6 +1546,7 @@ CS_KNOWN_SHA256=(
     617db56b234ef7fc2fa044ebfa12f0d754b111db3b09d7e494dd2a881eaff297
     61842684b399ce4d2a0f878466e940a99a4776266d4d34ad477a232137c63eca
     6198a8b9b4bdfcfdcb0225eeff56051790070e22fd2007691aa3ef68c8c60f13
+    619d56883163017efe3ca807461e11f9a9450ca6bfff941d6c916fa3c9797d94
     61e806627be3fb283a67baeff124a73b268b5d947e2713a0d982d90b4df0b2cf
     62615a295dc4c49ce6c5eac6e711920d3927ff4e2ecdbb7c82eb6da38a1aa6e2
     627f8cdbb3a200950899e39427b62e8bcf750bec9e5482d36490c29265bbdde9
@@ -1585,6 +1599,7 @@ CS_KNOWN_SHA256=(
     6ff2d54be9f64fd00b203ea917b90caebf23b420efed6dba201771e114d5ede5
     6ffe93b65c909c1a07348b4adcc1fe057540c98bbafd4cbd8d87de24bc56cb5b
     70b8a6a1d97343caf8f68a4ee50be79d1a0b09683c2bb289550867753c4d3303
+    70cdf69758d383a1a49a9dabb44ba4e43fd15ad4d64eb70d1f77f6b5deca7d32
     718017eb54e0c56f1b5bd1a681b4f90f08873caad36ddd4a55da434c29873580
     71c90c837b40c2f4b7233603fc471d4dfd8547f80182a8607dd3167fee71400d
     726e880331059685191f89e5a92b69635f004da6fa5b825b7beb260c15e8937c
@@ -1595,6 +1610,7 @@ CS_KNOWN_SHA256=(
     7315781abcbd308221aa92d6ce2ac7d74afb3b29bb99aac4a18dcab41f06c397
     73733088a8a86b2f7c3b367e0f6fb699dbf428c3421f7cd6d4daa02eac4b60a2
     73a51ada2bc4070c48e5132eae6780c978230391699da80f7a4818dd7a079340
+    743a94ca320f51c91cd51c2f0debe9789b5ba62f7e496290a02471ca42da196b
     74603f12ac88925cae9ec2d4d9721d42b6794d8382e012fd99afca06b6544d54
     74e088afb47dac4c03802f66a5dfd04af466ba78c70ac454bfaf77dd778ae26f
     74ef4854271268223a395468d21992e1fae52d6c6fc3d9fe8f01421bde343463
@@ -1629,6 +1645,7 @@ CS_KNOWN_SHA256=(
     7cb63558185d58775c64eb1db8623ac7a4f1d04c6fcf464701a1bbee894f3b4d
     7cbd3db82eb1d91d958da5ddbc9312c425ad5d53942983d1fded006a6efacafd
     7d4dc2bcd87b1835c30f8a48a04f57997852e6527fc59a062245c96251f9e1f4
+    7d7f41e3b80ca8aabdb847b98c8ba5e1abfe4abfe33dd98d1a784f2fb9c53d10
     7d81e1e616788e31798b492cee89cf85cac6ab8b67a814a231aa6200fa41976b
     7dac1005695ca3a5b3f1259645f569c3284f68a4113973b082e635a8f750fe8b
     7de94351d7d928db87df8e6d79c1fb1e1dc36f57dc9a3a29da941f17fb86222c
@@ -1719,6 +1736,7 @@ CS_KNOWN_SHA256=(
     919de3573a871a679c241f7f34ca32c35eff5650095d8aa9fe8f3fa9142ad744
     91a64d819d4d38b41aec4dcf6bb108722f2d6d079c8b2985daf7671eff3e1b30
     91ad6cd4d3139bdda41b54f9331cd6ea6f7904efe5361e2f0fc7682455519a83
+    9264d780f4c2f5f2a3b2e218a1975c522c60bb180d672bf381a9a14eda308e5a
     92e19eac45e426f101b07cdb0c2f2e1facd9f2581400e48c0be4e3052744a565
     930601dc27024ea0ab22a202ac1df2bc43fd284393ef2de6d064aa592ab955e5
     938985c6dbc9166170d1e0d7e632cd3c4a4089d5cdd5b2cf5f0702600f29110f
@@ -1914,6 +1932,7 @@ CS_KNOWN_SHA256=(
     c79f23fa4befa558ee910d86f564940fe3dbc64480845cd6676b6dc8589b8606
     c7a89ad65d1619f1200c2658698b1f3d8890023c9457660b9f2e4df2481b23fb
     c81ded10c7c594b03a2f0e7505a8819f80c969e685379f0f59c25a21bec82a62
+    c923b319764dd6eca668138053f88ade0a4747caeea93d5d1bdaf0a94cedea32
     c950d39153d0550b071dc8cf64de7e7d20ce7edb5882833de322531123f22dee
     c9742691e4714d70f6c8293d857d5dbde14da8384bd9f3e661f3db807d79ed36
     c9c48de571777b2e2e948770b4e43fce1f4f84f86547496772a5021fc3380757
@@ -1941,6 +1960,7 @@ CS_KNOWN_SHA256=(
     d1ba620fde301d5b7d11de96a79303eb392626f3e33a067fc6eaa05d9e37aed2
     d2211a0814db82373d621155a753a21be1beff486d78b79700fc6d0e83e27c1a
     d22ebd5a106135b9e5d2d5c5be232951ddc8a91c491c28efda4c27e87b45b022
+    d25e6d176a030f4724931ab929265c790828b8cd4ddb0ceca7b05d05a98ede87
     d267e7420ba1863aad905f864e5e7f202e9cc075c5bd6907c16c4164e9ec21ef
     d26c9590295085bb809bc90202c55e7d3a41e83415d191016cba9baa3211c751
     d2bb54211d793860b8fd6fd106dff837a5818c72dca124849449f3a8372c07ae
@@ -2060,6 +2080,7 @@ CS_KNOWN_SHA256=(
     f9137ad8a832a14788a49e1c26947d3b31d7d3415c62b69dc529df5684cf419b
     f9676aed5844a47c7236af97dfcc7e0e515bd1dda7927d8ed01579773101b4fd
     f99cc1fbfb7f3eca9391678ad3ac1aae05196be4db6f08d9b3fda00ab1fc89ab
+    f9b3c3bffd4d6578915e6f11cc4a675f8b722880e7695d8e6234b6c164982e59
     f9f8dea356e0e2b5174c91f3997e63df7f2825d06e0237bc2e87768648cd829c
     fa735258afce45203ea9561ce3a515ab6cc976a9860b85c369141f8b337d83b9
     fb0e8187671a15daa8246d3f677adb948b09ea6ce39a2eaf4f21ead6148b307d
@@ -2121,23 +2142,26 @@ CS_KNOWN_SHA256=(
 # runs it, so a payload file that does not
 # match is not the file that was released.
 CS_PAYLOAD_SHA256=(
-    "c74537cb5d45e1dae9c72d3eee23c883eedaaa9b1360053fd4c01ca8893e1975  bin/cs"
+    "1b7d04bcfbb33301d6b2c2407bee755eefd0be555c878430e4037ec6d12641de  bin/cs"
     "daa73d86fbf428a84f5ef4c1f8fa355d6295c056dbc690eb2e433a8ff03f8437  bin/cs-secrets"
     "0ce7c3503334f7c65682ee8717c8c71e07fda2651bc3430e19fb42ad8fec3edd  bin/cs-codex-thread"
-    "92fbf3b94c270ac607ea8796e826b95d7a062b25cbced9bf1004ff9516224775  bin/cs-statusline"
+    "663b45248caee172cf8e82a6e7fb5b11b341613e2382c61aef552d87a6d5ee96  bin/cs-statusline"
     "5f8a8f43eabd2c51c81e4b2c53728205231f02fe039fd62463cc6855356e461e  bin/cs-subagent-statusline"
     "b1272ea923569f2c56fcac2900bdb8b52d98a7fe400031fe92ad067ed62aa65d  bin/cs-statusline-agy"
     "7957cae275265c068b76ff43f7309ac5a7146ccbc75f84c08a0866ba724f3c0d  hooks/cs-resolve.sh"
-    "e52b2e65cac2da7bc10691470cbad6e69fef7ffe120bde317f98e5218e1a9308  hooks/cs-shared.sh"
+    "cfd6ad6920583f33b99cba707df9095b17395991ee234c5581acd4fda7e90947  hooks/cs-shared.sh"
     "8398f3da05d09f13e480f2f15d3babd518ab7c6b5b94b397f0de6f5e313ca6d9  hooks/cs-engine-events.sh"
-    "8a0d152f829667373221b887cf9f8430812a0da663e9a25d4ed82167d35d09a8  hooks/cs-config.sh"
+    "a6155961032ff18e7ecda97f017c5c15db40d41021c8634e52f4eff0503d49c5  hooks/cs-config.sh"
     "50d63ce0995e68fddd8503700c15f9585d11938c9cd3872a883146de7707c765  hooks/cs-iterm-tab.py"
     "0df470229aed0ca15acdd0ab115d6633dbcd1542e30b64936df5124045f4e6ee  hooks/prompt-rewriter.sh"
     "dd6e555242f0161cdb832249a491a41babe407da745a7ca0b30d9780d045a680  hooks/prompt-rewriter-model.sh"
     "b3704bde599a45a4f2d2a8b0ccd16e01869ef7ba6dcc85e642e306448ded7d44  hooks/prompt-rewriter-vendor.sh"
-    "4ab3304e03530d5ee8625f8e51f097480875a67d336cd9b761aa995f5f689042  hooks/session-start.sh"
+    "70cdf69758d383a1a49a9dabb44ba4e43fd15ad4d64eb70d1f77f6b5deca7d32  hooks/unattended-guard.sh"
+    "c923b319764dd6eca668138053f88ade0a4747caeea93d5d1bdaf0a94cedea32  hooks/unattended-policy.md"
+    "d25e6d176a030f4724931ab929265c790828b8cd4ddb0ceca7b05d05a98ede87  hooks/unattended-check.sh"
+    "46f6e8fa6efc4c46ef18eb25acf9386d12cd46884602ebc7c4970f3ab363bb31  hooks/session-start.sh"
     "be83568579d5f13925f9a1c3d8a66b830ce9210b5957eb70a88e063bc6646fa4  hooks/autosave-commits.sh"
-    "78bb4f1fa0c7640bd977a21a0155e27a2bde126741dee27eaff7dc82fa60ad5e  hooks/stop-blocks.sh"
+    "61ae5ec7f9dfff78c27306f4c3cddc971ae999fc58fc25d94d887fd71266623e  hooks/stop-blocks.sh"
     "cc02791505cd805aee3965ce7c722c8b7b1e181ec79f849061341e915aed65f3  hooks/stop-notices.sh"
     "3a6052ed62bf9e16dbab777108ec1a2361ab88fee562d0da02b784698c16fa88  hooks/session-end.sh"
     "81a13835a65f4b4b35bb87493da0df9848de68375ca7ab1525d2d5079cf52bf1  hooks/subagent-context.sh"
@@ -2150,6 +2174,7 @@ CS_PAYLOAD_SHA256=(
     "60d31e44f63ef96e367eb75ae2e367f267fd42480752d645231f803181732bc9  skills/switch/SKILL.md"
     "0c41bf547a6d437f07f4cf059215a6af9c8aa580122205612ad8bc55da12929c  skills/finish/SKILL.md"
     "3b3d3cf069960d15cb81213c430e43482fc372c813470598d5371f03e2f5f5fa  skills/feature/SKILL.md"
+    "a968b67b2ad85299d823b63c09f3f01563069d78a876a7d1f1c02008ee8274fb  skills/unattended/SKILL.md"
     "7b7b64eee722dd9efdf43c3397ce8c13c0fbdb9c328811aa70b145a14e0ee877  skills/write-as-me/SKILL.md"
     "96a5cdb7d563d4360dd58f7ad91ce55dbbe5cde28d141d5e2aeb13ae9483b4ad  skills/checkpoint/SKILL.md"
     "d3573f7c273360ebe4d6e23341f91c36ccab9fe97eac47150119537a611cb4f7  skills/summary/SKILL.md"
@@ -2160,12 +2185,13 @@ CS_PAYLOAD_SHA256=(
     "3ce5e4928906d7ca6a2e18f36dbc4e48941624e11d98556f1a906ea6f4962403  skills/finish/scripts/finish.sh"
     "c62e0cec4a71db812b14f2a52711bd64b5045bca6044077b893bd9bbeb284e36  skills/finish/agents/openai.yaml"
     "930ca2e26b381100ebfd9a091f92df85e03517823d51512ff59d7a756c2f05e0  skills/switch/agents/openai.yaml"
+    "bc475d269cb2624e404575209a1d3007eaa3e11a6a206474d7e7a25f4c8057d5  skills/unattended/agents/openai.yaml"
     "5363e75503b9ffcbdf0d492cebc5125495fce0be4ebb604534b597b294296f28  skills/sweep/scripts/memory-index-guard.sh"
-    "e52b2e65cac2da7bc10691470cbad6e69fef7ffe120bde317f98e5218e1a9308  skills/sweep/scripts/cs-shared.sh"
+    "cfd6ad6920583f33b99cba707df9095b17395991ee234c5581acd4fda7e90947  skills/sweep/scripts/cs-shared.sh"
     "a999b85473187e2d79fa94f8e3f5532a4510939114032f692e2e9003a155f40b  mods/cs/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs/hooks/hooks.json"
-    "394190c755d4be22fb79e8c8a2024d3a152391d81e3a9679c85c2bb973770de1  mods/cs/hooks/register.tsx"
-    "dbea12f3c4290e7a36bfcad8350cc468d3d2851ce2d3434ee7be94426900131b  mods/cs/tips.json"
+    "89698eed0381f346b0e11ed876be7497d6e5a9d08e9bdb8fdeca16a6c2d3bda7  mods/cs/hooks/register.tsx"
+    "f9b3c3bffd4d6578915e6f11cc4a675f8b722880e7695d8e6234b6c164982e59  mods/cs/tips.json"
     "2f8d4b45beddd0b27b050f1c2eb08ebb25552b4dea5f33b9398318a2ef636985  mods/cs-update/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs-update/hooks/hooks.json"
     "89a78b6a0eda7e4b2018538a5ccb5034fcbf13fd7e7060a366d8d596a33eb777  mods/cs-update/hooks/register.tsx"
@@ -2178,8 +2204,8 @@ CS_PAYLOAD_SHA256=(
     "c591644117d9a870c4631ecb40c7fc47f7cbab7b74849feb07b318784ba85367  mods/cs-mermaid/skills/show-me/SKILL.md"
     "92e19eac45e426f101b07cdb0c2f2e1facd9f2581400e48c0be4e3052744a565  mods/cs-images/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs-images/hooks/hooks.json"
-    "9a704f710da04aa9330b9d4a81a2709eaa096d1e243448c8c9e3d73bea44754d  mods/cs-images/hooks/picture.ts"
-    "ac9a4c08e13b107f20a5c5a396e6d7aa05e2808d7e183703d4d9d8253e730ced  mods/cs-images/hooks/register.tsx"
+    "1122a693aacdcdc34dd1fcde1096da303d22ec5ebf4875bce3b81f31b6c642f3  mods/cs-images/hooks/picture.ts"
+    "743a94ca320f51c91cd51c2f0debe9789b5ba62f7e496290a02471ca42da196b  mods/cs-images/hooks/register.tsx"
     "f99cc1fbfb7f3eca9391678ad3ac1aae05196be4db6f08d9b3fda00ab1fc89ab  mods/cs-images/skills/show-image/SKILL.md"
     "8aaadea0975e0ccbeadb995515245a9b3a2651f84626c9ba6806a57da3b5ac53  mods/cs-panel/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs-panel/hooks/hooks.json"
@@ -3217,14 +3243,20 @@ else
     # to answer the event its own registration enables.
     #
     # Stop carries two entries. stop-blocks.sh's blocks must continue the
-    # turn (the queue drain, the staged retire, the mail wake). stop-notices.sh
+    # turn (the queue drain, the staged retire, the mail wake), and its
+    # timeout is a ceiling an ordinary Stop never nears: an unattended run's
+    # end and round start took up to 8.3 s at heavy load, and Stops cut at
+    # 10 s lost a round's check run and left an end half written. A run's
+    # own --settings entry for the same hook would rest on Claude Code
+    # running two entries of one command once, which nobody has measured.
+    # stop-notices.sh
     # is async: a synchronous Stop hook that hands the model text always draws
     # Claude Code's stop-hook row in the chat, while an async one draws none and
     # its additionalContext reaches the model with the next prompt.
     _register_cs_hooks() {
         _merge_cs_hook SessionStart       session-start.sh       30
         _merge_cs_hook PostToolUse        autosave-commits.sh    10 "Write|Edit" true
-        _merge_cs_hook Stop               stop-blocks.sh         10
+        _merge_cs_hook Stop               stop-blocks.sh         30
         _merge_cs_hook Stop               stop-notices.sh        10 "" true
         _merge_cs_hook SessionEnd         session-end.sh         30
         _merge_cs_hook SubagentStart      subagent-context.sh    10

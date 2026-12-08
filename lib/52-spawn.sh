@@ -34,6 +34,11 @@ _cs_self() {
 # equal to it.
 SPAWN_BRIEF_MARK='--- cs-spawn-brief ---'
 
+# The line that makes a seed an unattended run's (lib/52-unattended.sh): the
+# last line before the brief marker. cs -spawn refuses a task equal to it, and
+# the launch reads it as the flag, never as a task.
+SPAWN_UNATTENDED_MARK='--- cs-spawn-unattended ---'
+
 # The line number of a seed's brief marker; nothing when the seed carries no
 # brief. Lines 1 and 2 are the token and the spawner, never the marker.
 _spawn_brief_mark_line() {  # seed
@@ -42,11 +47,12 @@ _spawn_brief_mark_line() {  # seed
 
 # Whether a staged seed carries a task: a line after the token and the
 # spawner, before any brief marker, with more than whitespace, as the
-# consumer counts them. Read without claiming, for a launch that cannot run
-# tasks to leave the seed alone before it writes anything.
+# consumer counts them: the unattended run's flag line is no task. Read
+# without claiming, for a launch that cannot run tasks to leave the seed
+# alone before it writes anything.
 _spawn_seed_has_tasks() {  # seed
-    awk -v m="$SPAWN_BRIEF_MARK" '
-        NR > 2 { if ($0 == m) exit; if ($0 ~ /[^[:space:]]/) { found = 1; exit } }
+    awk -v m="$SPAWN_BRIEF_MARK" -v u="$SPAWN_UNATTENDED_MARK" '
+        NR > 2 { if ($0 == m) exit; if ($0 == u) next; if ($0 ~ /[^[:space:]]/) { found = 1; exit } }
         END { exit !found }' "$1"
 }
 
@@ -84,11 +90,29 @@ _spawn_put_back_claim() {
     return 0
 }
 
-# Delete any staged or stale seed and brief for a name. Called when the
+# Stop an open that cannot finish taking a seed, with <why>, after taking
+# back the task files it queued from it, so the seed put back is the only copy
+# of its tasks. A take-back that fails names every file left, for the person
+# to remove before a retry queues them again.
+_spawn_take_back_queued() {  # why, queued task files...
+    local why="$1" f stuck=()
+    shift
+    for f in "$@"; do
+        rm -f "$f" 2>/dev/null && [ ! -e "$f" ] || stuck+=("$f")
+    done
+    if [ "${#stuck[@]}" -gt 0 ]; then
+        error "$why, and ${#stuck[@]} task(s) this open queued before it could not be taken back: ${stuck[*]}. Remove them before re-opening the session, or the retry queues them again (seed kept)"
+    fi
+    error "$why (seed kept; the $# task(s) this open queued before it were taken back)"
+}
+
+# Delete any staged or stale seed and brief for a name, and the folder of the
+# unattended run spawned under it (_unattended_run_dir). Called when the
 # session is deleted: a leftover seed would block re-spawning the name and arm
-# a future same-name session with dead tasks and a dead brief.
+# a future same-name session with dead tasks and a dead brief, and a leftover
+# run folder makes cs -spawn --unattended refuse the name.
 _spawn_discard_seeds() {  # name
-    local suffix staged
+    local suffix staged run
     for suffix in $(_spawn_staging_suffixes); do
         rm -f "$SESSIONS_ROOT/.spawn/$1$suffix"
     done
@@ -103,6 +127,15 @@ _spawn_discard_seeds() {  # name
         [ -e "$staged" ] || continue
         rm -f "$staged"
     done
+    # Only a plain name reaches the rm -rf: an empty name, . or .. would name
+    # .unattended itself or the sessions root. Twin of the run-folder removal
+    # in tui/src/session.rs.
+    case "$1" in
+        ''|.|..|*/*) return 0 ;;
+    esac
+    run=$(_unattended_run_dir "$1")
+    [ -e "$run" ] || [ -L "$run" ] || return 0
+    rm -rf "$run" || warn "Could not remove the unattended run folder $run; cs -doctor lists it until it is deleted"
 }
 
 # True when the tmux session named $CS_TMUX_SESSION carries cs's stamp. Only
@@ -188,8 +221,9 @@ _spawn_window() {  # name, token, engine
 # leave its id in _CS_TMUX_WID. A global rather than printed: the options call
 # below would print into a capture, and error would end only the capture.
 # Nobody sits at a window cs opens, so <cmd> runs with CS_UNATTENDED=1: the
-# launch there does not offer a pending update (offer_update_at_launch),
-# whose question would hold it at that window for good.
+# launch there does not offer a pending update (offer_update_at_launch) or
+# ask before creating a new session (_confirm_new_session), either question
+# holding it at that window for good.
 _CS_TMUX_WID=""
 _cs_tmux_window() {  # window, cmd
     local cmd="env CS_UNATTENDED=1 $2"
@@ -244,8 +278,8 @@ EOF
 }
 
 run_spawn() {
-    local name="" brief="" engine=""
-    local usage='Usage: cs -spawn <name> [--engine claude|codex|antigravity] [--brief <file>] [--task "..."] ...'
+    local name="" brief="" engine="" unattended=""
+    local usage='Usage: cs -spawn <name> [--engine claude|codex|antigravity] [--brief <file> [--unattended]] [--task "..."] ...'
     local tasks
     tasks=()
     while [ $# -gt 0 ]; do
@@ -265,6 +299,8 @@ run_spawn() {
                 _queue_require_single_line "$t"
                 [ "$t" != "$SPAWN_BRIEF_MARK" ] \
                     || error "cs -spawn --task: '$SPAWN_BRIEF_MARK' marks where a seed's brief starts and cannot be a task"
+                [ "$t" != "$SPAWN_UNATTENDED_MARK" ] \
+                    || error "cs -spawn --task: '$SPAWN_UNATTENDED_MARK' marks a seed's unattended brief and cannot be a task"
                 tasks+=("$t");;
             --brief)
                 [ $# -ge 2 ] || error "--brief needs a file"
@@ -273,6 +309,7 @@ run_spawn() {
                 [ -f "$1" ] && [ -r "$1" ] || error "cs -spawn --brief: cannot read $1"
                 [ -s "$1" ] || error "cs -spawn --brief: $1 is empty"
                 brief="$1";;
+            --unattended) unattended=1;;
             -*) error "Unknown option: $1. $usage";;
             *)
                 [ -z "$name" ] || error "cs -spawn takes exactly one session name"
@@ -281,10 +318,22 @@ run_spawn() {
         shift
     done
     [ -n "$name" ] || error "$usage"
+    # An unattended run is a feature of its base, works its brief, and takes
+    # its tasks from the brief's ## Tasks alone.
+    if [ -n "$unattended" ]; then
+        cs_split_worktree_name "$name" || error "cs -spawn --unattended needs a feature name, <base>@<task>: $name"
+        [ -n "$brief" ] || error "cs -spawn --unattended needs --brief <file>"
+        [ "${#tasks[@]}" -eq 0 ] || error "cs -spawn --unattended takes its tasks from the brief's ## Tasks; drop --task"
+    fi
     if cs_split_worktree_name "$name"; then
         [ -z "$brief" ] || _require_feature_brief "$brief"
     else
         validate_session_name "$name"
+    fi
+    if [ -n "$unattended" ]; then
+        _spawn_refuse_unattended "$name" "$engine"
+        _require_unattended_brief "$brief" "$name"
+        _unattended_spawn_precheck "$name"
     fi
     # The spawner is whatever the environment says. It becomes the worker's
     # report-back address and goes into its kick prompt, so it must be a
@@ -349,6 +398,8 @@ $spawner
 "
         for _t in ${tasks[@]+"${tasks[@]}"}; do _payload="$_payload$_t
 "; done
+        [ -z "$unattended" ] || _payload="$_payload$SPAWN_UNATTENDED_MARK
+"
         [ -z "$brief" ] || _payload="$_payload$SPAWN_BRIEF_MARK
 "
         { printf '%s' "$_payload" && { [ -z "$brief" ] || cat "$brief"; }; } > "$staged" \
@@ -360,6 +411,7 @@ $spawner
         fi
         rm -f "$staged" || warn "cs -spawn: could not remove the staging file $staged"
     fi
+    [ -z "$unattended" ] || info "$_CS_UNATTENDED_SUMMARY"
     _spawn_window "$name" "$token" "$engine"
 }
 
@@ -399,7 +451,7 @@ _spawn_prepare_launch() {  # session_name, session_dir
             # _queue_add trims and then errors on an empty body, which under
             # errexit would abort the whole session launch over a stray space
             # in a hand-edited seed.
-            local _seed_token="" _spawner="" _line _lineno=0 _n=0 _mark
+            local _seed_token="" _spawner="" _line _lineno=0 _n=0 _mark _unattended=0
             local _tasks
             _tasks=()
             # Everything below reads the seed under a name this open owns
@@ -421,6 +473,11 @@ _spawn_prepare_launch() {  # session_name, session_dir
                     1) _seed_token="$_line"; continue ;;
                     2) _spawner="$_line"; continue ;;
                 esac
+                # The flag marks an unattended run's seed and is never a task.
+                if [ "$_line" = "$SPAWN_UNATTENDED_MARK" ]; then
+                    _unattended=1
+                    continue
+                fi
                 case "$_line" in *[![:space:]]*) : ;; *) continue ;; esac
                 _tasks+=("$_line")
                 _n=$((_n + 1))
@@ -443,10 +500,24 @@ _spawn_prepare_launch() {  # session_name, session_dir
                     printf '    brief:   inline, %s bytes (becomes .cs/brief.md)\n' \
                         "$(tail -n +"$((_mark + 1))" "$_claim" | wc -c | tr -d ' ')"
                 fi
-                if [ "$_n" -gt 0 ]; then
+                if [ "$_unattended" = 1 ]; then
+                    printf '%s\n' "    run:     unattended: claude starts in bypassPermissions behind the run's guard and sandbox, and works the brief's goal and tasks"
+                fi
+                # An unattended run queues its goal, then its brief's
+                # ## Tasks, which the seed carries only in the brief.
+                local _shown_tasks=(${_tasks[@]+"${_tasks[@]}"})
+                if [ "$_unattended" = 1 ] && [ -n "$_mark" ]; then
+                    _shown_tasks=("$UNATTENDED_GOAL_ITEM")
+                    while IFS= read -r _line; do
+                        [ -z "$_line" ] || _shown_tasks+=("$_line")
+                    done <<EOF
+$(tail -n +"$((_mark + 1))" "$_claim" | cs_brief_items /dev/stdin Tasks)
+EOF
+                fi
+                if [ "${#_shown_tasks[@]}" -gt 0 ]; then
                     printf '    tasks (queued and armed; the walk-away drain runs them unattended):\n'
                     local _i=0
-                    for _line in ${_tasks[@]+"${_tasks[@]}"}; do
+                    for _line in "${_shown_tasks[@]}"; do
                         _i=$((_i + 1))
                         _shown=$(printf '%s' "$_line" | tr -d '[:cntrl:]')
                         printf '      %d. %s\n' "$_i" "$_shown"
@@ -508,9 +579,35 @@ _spawn_prepare_launch() {  # session_name, session_dir
             # A seed that breaks them is refused before anything is written
             # or queued, and the trap puts it back. A seed left staged or
             # declined above is not taken, so nothing is asked of it.
+            # The spawn's own window has nobody at it and closes when the
+            # open stops, so from here a refusal of an unattended run's open
+            # there goes to the spawner as mail once the spawner is known to
+            # be a session, and sets the seed aside rather than keep it once
+            # that mail has gone out (_unattended_refused_start), which also
+            # prints the refusal.
+            # An unattended run needs Claude Code: its sandbox, its
+            # PermissionRequest guard and its hooks are the rails. Under
+            # another engine the open refuses it here, before anything is
+            # written and before the refusal could be left to the deferred
+            # path, and the trap puts the seed back.
+            if [ "$_unattended" = 1 ] && ! cs_engine_supports "${CS_RUN_ENGINE:-claude}" unattended_run; then
+                error "Spawn seed $_seed starts an unattended run, which runs only under Claude, and this open runs ${CS_RUN_ENGINE}. Open it under Claude with: cs $session_name --engine claude (seed kept; or remove it with rm $(_sq "$_seed"))"
+            fi
+            if [ "$_unattended" = 1 ] && [ -n "$_spawn_token" ] && [ "$_spawn_token" = "$_seed_token" ]; then
+                _CS_UNATTENDED_WINDOW="$session_name"
+                _CS_ERROR_DEFER_AT=$BASH_SUBSHELL
+            fi
             if [ -n "$_spawner" ] \
                 && ! ( cs_split_worktree_name "$_spawner" || validate_session_name "$_spawner" ) >/dev/null 2>&1; then
                 error "Spawn seed $_seed names a spawner that is not a session name: $(_cs_plain_name "$_spawner" 80) (seed kept; remove it or re-run cs -spawn, then re-open the session)"
+            fi
+            [ -z "${_CS_UNATTENDED_WINDOW:-}" ] || _CS_UNATTENDED_REFUSAL_TO="$_spawner"
+            # An unattended run works its brief behind rails this open must
+            # be able to set up, checked before anything is written.
+            if [ "$_unattended" = 1 ]; then
+                [ -n "$_mark" ] \
+                    || error "Spawn seed $_seed starts an unattended run but carries no brief (seed kept; remove it with rm $(_sq "$_seed"), then run cs -spawn --unattended again)"
+                _unattended_launch_precheck "$session_name" "$session_dir" "$_claim" "$_mark" "$_seed"
             fi
             # The brief is written in before any task is queued, and a write
             # that fails stops the launch with the seed still staged, so the
@@ -541,31 +638,65 @@ _spawn_prepare_launch() {  # session_name, session_dir
                 printf '%s\n' "$_spawner" > "$session_dir/.cs/local/spawned-by" 2>/dev/null \
                     || error "could not record the spawner in $session_dir/.cs/local/spawned-by (seed kept; fix it and re-open the session to retry)"
             fi
+            # An unattended run's files are written before its items are
+            # queued, and its items are the goal, then the brief's ## Tasks.
+            if [ "$_unattended" = 1 ]; then
+                _unattended_write_run "$session_name" "$session_dir" "$_claim" "$_mark" "$_qdir"
+                local _items
+                _items=$(cs_brief_items "$(_unattended_run_dir "$session_name")/brief.md" Tasks) \
+                    || error "could not read ## Tasks from the run's brief (seed kept; re-open the session to retry)"
+                _tasks=("$UNATTENDED_GOAL_ITEM")
+                while IFS= read -r _line; do
+                    [ -z "$_line" ] || _tasks+=("$_line")
+                done <<EOF
+$_items
+EOF
+                _n=${#_tasks[@]}
+            fi
+            # From here until claude starts, an open that stops takes back the
+            # run's items and, once the run's state reads running, parks it
+            # (_unattended_refused_start), its refusal printed by that trap.
+            if [ "$_unattended" = 1 ]; then
+                _CS_UNATTENDED_STARTING="$session_name"
+                _CS_UNATTENDED_STARTING_QDIR="$_qdir"
+                _CS_ERROR_DEFER_AT=$BASH_SUBSHELL
+                _QUEUE_ADDED=""
+            fi
             # A task that cannot be queued takes back the ones this open queued
-            # before it, so the seed put back is the only copy of its tasks. A
-            # take-back that fails names every file left, for the person to
-            # remove before a retry queues them again.
+            # before it (_spawn_take_back_queued). _left is for the Codex
+            # kickoff's take-back below (_spawn_take_back_tasks).
             local _queued=() _left=()
             for _line in ${_tasks[@]+"${_tasks[@]}"}; do
                 if _queue_write_task "$_qdir" "$_line"; then
                     _queued+=("$_QUEUE_ADDED")
+                    [ "$_unattended" != 1 ] || _CS_UNATTENDED_STARTING_QUEUED+=("$_QUEUE_ADDED")
                     continue
                 fi
-                _spawn_take_back_tasks ${_queued[@]+"${_queued[@]}"}
-                if [ "${#_left[@]}" -gt 0 ]; then
-                    error "could not write the task into $_qdir/queue; it is not queued, and ${#_left[@]} task(s) this open queued before it could not be taken back: ${_left[*]}. Remove them before re-opening the session, or the retry queues them again (seed kept)"
-                fi
-                error "could not write the task into $_qdir/queue; it is not queued (seed kept; the ${#_queued[@]} task(s) this open queued before it were taken back)"
+                _spawn_take_back_queued "could not write the task into $_qdir/queue; it is not queued" ${_queued[@]+"${_queued[@]}"}
             done
+            # The run's state is written last: the rails go on with it, so a
+            # start never carries the rails of a run whose items are not all
+            # queued.
+            if [ "$_unattended" = 1 ] \
+                && ! cs_write_atomic "$(_unattended_run_dir "$session_name")/state" printf 'running\n'; then
+                _spawn_take_back_queued "could not record the run's state in $(_unattended_run_dir "$session_name")/state; the run did not start" ${_queued[@]+"${_queued[@]}"}
+            fi
             if [ "$_n" -gt 0 ] || [ "$_has_brief" = 1 ]; then
                 local _work=""
                 [ "$_has_brief" = 1 ] && _work="Your brief is .cs/brief.md: read it first."
-                if [ "$_n" -gt 0 ]; then
+                if [ "$_n" -gt 0 ] && [ "$_unattended" = 1 ]; then
+                    _work="${_work:+$_work }Your walk-away queue is armed with $_n task(s); $UNATTENDED_ARMED_HINT"
+                elif [ "$_n" -gt 0 ]; then
                     _work="${_work:+$_work }Your walk-away queue is armed with $_n task(s); begin."
                 else
                     _work="$_work Then begin."
                 fi
-                if [ -n "$_spawner" ]; then
+                # An unattended run mails its own outcome (the run's Stop
+                # hook), so its kick asks for no reply, and names the line
+                # its items are done on.
+                if [ "$_unattended" = 1 ]; then
+                    spawn_kick="$_work $UNATTENDED_DONE_HINT"
+                elif [ -n "$_spawner" ]; then
                     spawn_kick="Spawned by $_spawner. $_work Send results with: cs -msg $_spawner -k result \"...\""
                 else
                     spawn_kick="$_work"
@@ -588,13 +719,17 @@ _spawn_prepare_launch() {  # session_name, session_dir
             # queued a second time.
             _CS_SPAWN_CLAIM=""
             rm -f "$_claim"
+            # An unattended run's open that stops here parks the run and
+            # takes its items back, so arming them by hand would drain them
+            # with no rails: its refusal offers no command.
             if [ "$_n" -gt 0 ]; then
                 if [ "${CS_RUN_ENGINE:-claude}" = antigravity ]; then
                     _antigravity_queue_arm "$session_dir" "$_qdir" ||
                         error "The seed's $_n task(s) are queued, but the Antigravity queue could not be armed. Run: cs $session_name -queue start"
-                else
-                    _queue_set_state "$_qdir" armed \
-                        || error "the seed's $_n task(s) are queued but the queue could not be armed; arm it with: cs $session_name -queue start"
+                elif ! _queue_set_state "$_qdir" armed; then
+                    [ "$_unattended" != 1 ] \
+                        || error "the run's $_n item(s) are queued but its queue could not be armed, so the run cannot start"
+                    error "the seed's $_n task(s) are queued but the queue could not be armed; arm it with: cs $session_name -queue start"
                 fi
             fi
 
@@ -607,6 +742,20 @@ _spawn_take_back_tasks() {  # staged paths; _left belongs to the seed consumer
     for file in "$@"; do
         rm -f "$file" 2>/dev/null && [ ! -e "$file" ] || _left+=("$file")
     done
+}
+
+# An unattended run works behind Claude Code's sandbox, its PermissionRequest
+# guard (hooks/unattended-guard.sh) and its hooks, which no other adapter has
+# yet: refused before the brief is read or anything is staged. The engine is
+# the one the spawned window would open, as run_spawn resolves it below.
+_spawn_refuse_unattended() {  # name, engine given with --engine (or empty)
+    local engine
+    engine=$(_session_engine "$SESSIONS_ROOT/$1" "${2:-${CS_RUN_ENGINE:-}}") || exit 1
+    cs_engine_supports "$engine" unattended_run && return 0
+    if [ -n "$2" ]; then
+        error "cs -spawn --unattended runs only under Claude: an unattended run needs Claude Code's sandbox, permission guard and hooks, which $engine does not have. Drop --engine $engine, or use --engine claude"
+    fi
+    error "cs -spawn --unattended runs only under Claude: an unattended run needs Claude Code's sandbox, permission guard and hooks, which $engine does not have, and $1 would open under $engine. Add --engine claude to run it under Claude"
 }
 
 # An adapter must own a drain before a seed is written or spent, and a Codex

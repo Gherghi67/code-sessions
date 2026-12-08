@@ -47,6 +47,12 @@ main() {
     # walked-in front end and declines to clear its own lock. cs never reads the
     # variable, so dropping it here costs nothing and covers every exec path.
     unset CS_RESOLVED_FROM
+    # Set only on the cs run_tui hands the picker's choice to: the picker
+    # asked before it named a new session, so this launch does not ask again.
+    # Read once here and kept from everything this run starts, save the
+    # relaunch an accepted update ends with (offer_update_at_launch).
+    local create_confirmed="${_CS_CREATE_CONFIRMED:-}"
+    unset _CS_CREATE_CONFIRMED
 
     # A launcher that composes `<binary> -- <operands>` hands cs the POSIX
     # end-of-options separator, which the unknown-verb arm read as a command
@@ -620,6 +626,8 @@ main() {
     if [ -n "$remote_mode" ] && [ -z "$remote_flag" ]; then
         error "--permission-mode is an option of --remote: cs $session_name --remote --permission-mode $remote_mode"
     fi
+    # A launch opens the session under the name it has on disk.
+    [ -n "$wt_base" ] || session_name=$(_on_disk_session_name "$session_name")
     local remote_in_window=""
     if [ -n "$remote_flag" ]; then
         [ -z "$force_flag" ] \
@@ -628,6 +636,8 @@ main() {
             || error "--resume cannot be used with --remote: a served session never asks whether to resume."
         [ -z "$merge_feature" ] \
             || error "-finish cannot be used with --remote: remote-control takes no prompt to run /finish with."
+        ! _unattended_rails_on "$session_name" \
+            || error "cs $session_name --remote: an unattended run is going in this session, and remote-control would serve it without the run's rails. Open it with cs $session_name."
         # Set only on the command _remote_open_window gives the server's tmux
         # window, and kept from everything this run starts.
         remote_in_window="${CS_REMOTE_WINDOW:-}"
@@ -635,6 +645,17 @@ main() {
     fi
 
     local session_dir="$SESSIONS_ROOT/$session_name"
+    # An adopted session is a link into its project. A link whose project is
+    # gone opens nothing, and creating a session under its name would fail
+    # on the link.
+    if [ -L "$session_dir" ] && [ ! -e "$session_dir" ]; then
+        error "Session '$session_name' links to $(readlink "$session_dir"), which does not exist. Restore the project there, or remove the link: rm $(_sq "$session_dir")"
+    fi
+    # -finish lands a feature in a session that exists: refused here, before
+    # any question, rather than after creating the session.
+    if [ -n "$merge_feature" ] && [ ! -d "$session_dir" ]; then
+        error "No session '$session_name' to finish feature '$merge_feature' into. List sessions with: cs -list"
+    fi
     local engine
     engine=$(_session_engine "$session_dir" "$explicit_engine")
     if [ -n "$_cs_agy_resume_id" ]; then
@@ -708,15 +729,24 @@ main() {
     # Check for updates (non-blocking), then offer one on a terminal before
     # anything below opens or claims the session.
     check_update_notify
-    offer_update_at_launch ${launch_argv[@]+"${launch_argv[@]}"}
-    # The window mark _cs_tmux_window sets is the offer's alone: kept from
-    # everything this run starts.
+    offer_update_at_launch "$create_confirmed" ${launch_argv[@]+"${launch_argv[@]}"}
+    # The window mark _cs_tmux_window sets: read by the offer above and by
+    # the question before a new session is created, and kept from everything
+    # this run starts.
+    local launch_unattended="${CS_UNATTENDED:-}"
     unset CS_UNATTENDED
+    # No question before creating a session in a window cs opened, nor after
+    # the picker asked.
+    local no_create_question="${launch_unattended:-$create_confirmed}"
 
     if [ -n "$remote_flag" ]; then
         _remote_claude_bin "$remote_mode"
         remote_mode="$_CS_REMOTE_MODE"
         if [ -n "${TMUX:-}" ] && [ -z "$remote_in_window" ]; then
+            # The window's own run asks nobody, so a person who typed a new
+            # name is asked here, before the window opens.
+            [ -n "$wt_base" ] || [ -d "$session_dir" ] \
+                || _confirm_new_session "$session_name" "$no_create_question"
             _remote_open_window "$session_name" "$remote_mode"
             return 0
         fi
@@ -794,6 +824,11 @@ main() {
             cs_engine_call "$engine" prepare_workspace "$session_dir" worktree
         fi
     elif [ ! -d "$session_dir" ]; then
+        # A name cs -spawn staged a seed for is no typo, and the launch asks
+        # the person before it takes the seed. --remote leaves the seed
+        # staged and asks nothing about it, so the name is asked about.
+        [ -z "$remote_flag" ] && [ -f "$SESSIONS_ROOT/.spawn/$session_name.seed" ] \
+            || _confirm_new_session "$session_name" "$no_create_question"
         is_new="true"
         create_session_structure "$session_dir" "$engine"
         # cs created this directory, so its mode is cs's to set. The adopt path

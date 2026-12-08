@@ -1355,6 +1355,22 @@ test_a_spawn_run_marked_bound_by_a_dangling_link_raises_no_doubt() {
     assert_output_not_contains "$output" 'no turn start' "a bound link reads as bound, as the hook reads it"
 }
 
+# A seed that starts an unattended run needs Claude: an Antigravity open
+# refuses it before it writes anything, and puts the seed back for a Claude
+# open.
+test_an_antigravity_open_refuses_an_unattended_seed_and_keeps_it() {
+    local output status=0 seed="$CS_SESSIONS_ROOT/.spawn/worker.seed"
+    mkdir -p "${seed%/*}"
+    printf '%s\nboss\n%s\n%s\n%s\n' "$AGY_SPAWN_TOKEN" '--- cs-spawn-unattended ---' '--- cs-spawn-brief ---' \
+        '# Brief for the test worker' > "$seed"
+    output=$(CS_SPAWN_TOKEN=$AGY_SPAWN_TOKEN "$CS_BIN" worker --engine antigravity 2>&1) || status=$?
+    assert_eq 1 "$status" "the open is refused: $output" || return 1
+    assert_output_contains "$output" "starts an unattended run, which runs only under Claude, and this open runs antigravity" || return 1
+    assert_file_exists "$seed" "the seed stays staged" || return 1
+    assert_not_exists "$(_session_dir worker)/.cs/brief.md" "no brief is written" || return 1
+    assert_not_exists "$AGY_ARGV" "agy never starts"
+}
+
 # An old agy leaves tasks in their seed and the session can still open.
 test_a_spawn_seed_with_tasks_stays_staged_for_a_claude_open() {
     local output seed="$CS_SESSIONS_ROOT/.spawn/worker.seed"
@@ -4507,6 +4523,7 @@ run_test test_spawn_delivers_its_brief_as_the_first_prompt_once
 run_test test_a_spawn_run_left_before_its_first_turn_never_replays_the_kickoff
 run_test test_a_spawn_run_marked_bound_by_a_dangling_link_raises_no_doubt
 run_test test_a_spawn_seed_with_tasks_stays_staged_for_a_claude_open
+run_test test_an_antigravity_open_refuses_an_unattended_seed_and_keeps_it
 run_test test_a_claude_only_install_stages_agy_tasks_without_verified_protection
 run_test test_queue_start_leaves_agy_tasks_unarmed_without_verified_protection
 run_test test_a_foreign_spawn_seed_is_left_staged_without_a_terminal

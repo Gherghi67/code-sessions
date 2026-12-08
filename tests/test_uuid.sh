@@ -6,6 +6,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=tests/test_lib.sh
 source "$SCRIPT_DIR/test_lib.sh"
 export CS_ASSUME_TTY=1
+# A terminal launch of a new name asks before it creates the session (cs
+# 2026.12.1); these suites create sessions to test what follows, so each
+# launch carries the mark the picker sets once it has asked (main reads it).
+export _CS_CREATE_CONFIRMED=1
 
 
 # Override teardown to also unset cs session env vars (matches test_auto_memory.sh pattern)

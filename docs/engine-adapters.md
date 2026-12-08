@@ -33,7 +33,7 @@ The capability check `cs_engine_supports <engine> <capability>` performs an
 exact line match against `capabilities` output. The initial capabilities
 describe the checked-in integration: Claude supports `launch`, `exact_resume`,
 `startup_context`, `feature_finish`, `rotation`, `engine_switch`, `spawn_brief`,
-`memory_index`, `mail_delivery`, `recovery_autosave`, `clear_rotation`, and `task_queue`; Codex supports `launch`, `exact_resume`,
+`memory_index`, `mail_delivery`, `recovery_autosave`, `clear_rotation`, `task_queue`, and `unattended_run`; Codex supports `launch`, `exact_resume`,
 `startup_context`, `feature_finish`, `rotation`, `engine_switch`, `spawn_brief`, `memory_index`,
 `mail_delivery`, `recovery_autosave`, `clear_rotation`, and `task_queue`; Antigravity supports `launch`,
 `exact_resume`, `startup_context`, `recovery_autosave`, `memory_index`, `rotation`, `engine_switch`,
@@ -57,6 +57,7 @@ The session-manager capabilities name what the shipped skills rely on:
 | `task_queue` | the owning conversation's Stop hook advances the armed walk-away queue | `cs -spawn --task` and seed delivery |
 | `memory_index` | `.cs/memory/MEMORY.md` loads at every session start, against a byte budget | the sweep skill |
 | `mail_delivery` | `cs -msg` unread mail surfaces on the next prompt (idle wake is separate) | the feature skill |
+| `unattended_run` | `cs -spawn --unattended` works a brief behind Claude Code's sandbox, its permission guard (`hooks/unattended-guard.sh`) and its hooks (Claude only) | the unattended skill, `cs -spawn --unattended` and seed delivery |
 
 `cs -engine` gives skills and scripts the same answers without sourcing the
 library. It prints `engine:`, `conversation:` (the native ID the session has

@@ -143,6 +143,8 @@ test_skills_check_adapter_capabilities_before_use() {
         "switch leaves from a rotation handoff, so it must check rotation" || return 1
     assert_file_contains "$SKILLS_DIR/switch/SKILL.md" 'cs -engine supports engine_switch' \
         "rotation alone must not enable switching" || return 1
+    assert_file_contains "$SKILLS_DIR/unattended/SKILL.md" 'cs -engine supports unattended_run' \
+        "unattended must check that the engine runs an unattended run" || return 1
     assert_file_contains "$SKILLS_DIR/rotate/SKILL.md" 'Under Antigravity' \
         "rotation explains the native exit/reopen route" || return 1
     assert_file_contains "$SKILLS_DIR/finish/SKILL.md" 'never guess a path or' \

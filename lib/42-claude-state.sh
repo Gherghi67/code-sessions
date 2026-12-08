@@ -180,21 +180,16 @@ _discover_worktree_uuid_in() {  # parent_project_dir, wt_dir
 # clone without its machine-local state) this is the session's first
 # conversation, not a rotation: no CS_FRESH_REBIND.
 _exec_fresh_rebind() {
-    local session_dir="$1"
-    local reason="${2:-declined-resume}"
-    local handoff="${3:-}"
-    local spawn_kick="${4:-}"
-    local merge_kick="${5:-}"
-    # The name cs knows the session by, not the directory's basename: an
-    # adopted session lives at the project's own path, so its basename is the
-    # project directory and `--name` would open (and create) a different
-    # session. cs_launch_session exported the resolved name before handing
-    # the launch to the engine, and the open records it in local state; the
-    # basename is only the fallback for a session that lives under the
-    # sessions root, where the two agree.
-    local session_name="${CS_SESSION_NAME:-}"
-    [ -n "$session_name" ] || session_name=$(_read_local_state "$session_dir/.cs/local/state" session_name)
-    [ -n "$session_name" ] || session_name=$(basename "$session_dir")
+    # The name is the one the session was opened by, from the caller (for an
+    # adopted session the link's; its directory is the project's), never read
+    # back from .cs/local/state: the unattended run's shell can write that
+    # file, and the name decides the run's rails (_claude_launch_args).
+    local session_name="$1"
+    local session_dir="$2"
+    local reason="${3:-declined-resume}"
+    local handoff="${4:-}"
+    local spawn_kick="${5:-}"
+    local merge_kick="${6:-}"
     # Only a UUID names a conversation to leave; the launch ignores anything
     # else in the slot, and so does the rotation record.
     local old_uuid
@@ -232,10 +227,13 @@ _exec_fresh_rebind() {
     local launch_prompt="${merge_kick:-${spawn_kick:-${handoff_arg:-$color_arg}}}"
     export CS_CLAUDE_SESSION_ID="$new_uuid"
     [ -z "$old_uuid" ] || export CS_FRESH_REBIND=1
-    # shellcheck disable=SC2086
+    # The launch's own model, effort and permission mode, which
+    # _claude_launch_args places after a going unattended run's rails.
+    # shellcheck disable=SC2034  # read by _claude_launch_args (lib/75-launch.sh)
     local -a CS_NATIVE_LAUNCH_ARGS
     _cs_native_launch_options claude || return 1
+    _claude_launch_args "$session_name" "$launch_prompt" --name "$(cs_claude_name "$session_name")" --session-id "$new_uuid"
     # shellcheck disable=SC2086
-    cs_run_child $CLAUDE_CODE_BIN ${CS_NATIVE_LAUNCH_ARGS[@]+"${CS_NATIVE_LAUNCH_ARGS[@]}"} --name "$(cs_claude_name "$session_name")" --session-id "$new_uuid" ${launch_prompt:+"$launch_prompt"}
+    cs_run_child $CLAUDE_CODE_BIN "${_CS_CLAUDE_ARGS[@]}"
 }
 

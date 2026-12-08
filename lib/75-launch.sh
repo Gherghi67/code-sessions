@@ -1,21 +1,6 @@
 # ABOUTME: Claude launch preparation and native invocation under the shared run controller.
 # ABOUTME: The final step of opening any session.
 
-# True when a handoff's YAML frontmatter (line 1 "---" through the next "---")
-# carries status: unconsumed. Scoped to the frontmatter so a body that quotes
-# the contract line flush-left — the rotate skill's own doc does — never counts.
-_handoff_is_unconsumed() {  # handoff_file
-    awk '
-        NR==1 {
-            if ($0 != "---") { rc=1; closed=1; exit }
-            next
-        }
-        !closed && $0 == "---" { rc = (matched ? 0 : 1); closed=1; exit }
-        !closed && $0 == "status: unconsumed" { matched=1 }
-        END { if (!closed) rc=1; exit rc }
-    ' "$1" 2>/dev/null
-}
-
 # The parent: UUID in a handoff's YAML frontmatter, the conversation that wrote
 # it. Prints nothing when the frontmatter names none.
 _handoff_parent() {  # handoff_file
@@ -705,8 +690,11 @@ _cs_claude_adapter_capabilities() {
     # memory_index: .cs/memory/MEMORY.md loads at every session start.
     # mail_delivery: hooks surface `cs -msg` mail inside the conversation.
     # clear_rotation: /clear carries the armed rotation into the new session.
+    # unattended_run: cs -spawn --unattended works a brief behind Claude
+    # Code's sandbox, permission guard and hooks (lib/52-unattended.sh).
     printf '%s\n' launch exact_resume startup_context feature_finish \
-        rotation engine_switch spawn_brief memory_index mail_delivery recovery_autosave clear_rotation task_queue
+        rotation engine_switch spawn_brief memory_index mail_delivery recovery_autosave clear_rotation task_queue \
+        unattended_run
 }
 
 # Where the installer puts cs's skills for Claude Code. CS_SKILLS_DIR replaces
@@ -1275,7 +1263,7 @@ EOF
     # without asking. An existing one without a conversation is the resume
     # question's: it offers a pending handoff before starting fresh.
     if [ -z "$claude_session_id" ] && [ "$is_new" = "true" ]; then
-        _exec_fresh_rebind "$session_dir" fresh "" "$spawn_kick" "$merge_kick"
+        _exec_fresh_rebind "$session_name" "$session_dir" fresh "" "$spawn_kick" "$merge_kick"
         return $?
     fi
 
@@ -1474,7 +1462,7 @@ EOF
                         warn "Rotation handoff takes this launch; re-run: cs $session_name -finish $merge_feature"
                     fi
                     [ -z "$transplant_file" ] || rm -f "$transplant_file"
-                    _exec_fresh_rebind "$session_dir" handoff "$(basename "$pending_handoff")" "$spawn_kick" ""
+                    _exec_fresh_rebind "$session_name" "$session_dir" handoff "$(basename "$pending_handoff")" "$spawn_kick" ""
                     return $?
                 fi
                 # r without a pending handoff was never offered. At crit the
@@ -1550,8 +1538,9 @@ EOF
                     || printf "${DIM}The earlier Claude conversation stays. To return to it, in Claude:${NC} /resume %s\n" "$claude_session_id"
                 export CS_CLAUDE_SESSION_ID="$transplant_uuid"
                 local rc=0
+                _claude_launch_args "$session_name" "$launch_prompt" --name "$claude_name" --resume "$transplant_uuid"
                 # shellcheck disable=SC2086
-                cs_run_child $CLAUDE_CODE_BIN ${CS_NATIVE_LAUNCH_ARGS[@]+"${CS_NATIVE_LAUNCH_ARGS[@]}"} --name "$claude_name" --resume "$transplant_uuid" ${launch_prompt:+"$launch_prompt"} || rc=$?
+                cs_run_child $CLAUDE_CODE_BIN "${_CS_CLAUDE_ARGS[@]}" || rc=$?
                 if [ "$rc" -ne 0 ] && [ "$(cs_binding_read "$session_dir" claude 2>/dev/null)" != "$transplant_uuid" ]; then
                     # Claude failed before SessionStart bound it. Left as cs
                     # placed it, the conversion is removed, or the next open
@@ -1583,8 +1572,9 @@ EOF
         # Resume errors keep the exact binding. Creating a replacement is
         # an explicit --fresh choice, independent of how quickly native exit occurs.
         local rc=0
+        _claude_launch_args "$session_name" "$launch_prompt" --name "$claude_name" --resume "$resume_id"
         # shellcheck disable=SC2086
-        cs_run_child $CLAUDE_CODE_BIN ${CS_NATIVE_LAUNCH_ARGS[@]+"${CS_NATIVE_LAUNCH_ARGS[@]}"} --name "$claude_name" --resume "$resume_id" ${launch_prompt:+"$launch_prompt"} || rc=$?
+        cs_run_child $CLAUDE_CODE_BIN "${_CS_CLAUDE_ARGS[@]}" || rc=$?
         if [ "$rc" -ne 0 ]; then
             printf 'Could not resume the recorded Claude conversation; binding preserved. Retry or run: cs %s --engine claude --fresh\n' "$session_name" >&2
         fi
@@ -1599,20 +1589,77 @@ EOF
         #   - is_new=true with no claude_session_id (create_session_structure
         #     always writes one; handled defensively): naked exec.
         if [ "$is_new" = "true" ] && [ -n "$claude_session_id" ]; then
+            _claude_launch_args "$session_name" "$launch_prompt" --name "$claude_name" --session-id "$claude_session_id"
             # shellcheck disable=SC2086
-            cs_run_child $CLAUDE_CODE_BIN ${CS_NATIVE_LAUNCH_ARGS[@]+"${CS_NATIVE_LAUNCH_ARGS[@]}"} --name "$claude_name" --session-id "$claude_session_id" ${launch_prompt:+"$launch_prompt"}
+            cs_run_child $CLAUDE_CODE_BIN "${_CS_CLAUDE_ARGS[@]}"
         elif [ "$is_new" = "false" ]; then
             _disarm_rotation_marker "$session_dir"
             # An explicit --fresh never asked anything, so it is not a decline.
             local _rebind_reason=declined-resume
             [ "$intent" = fresh ] && _rebind_reason=fresh
             [ -n "$claude_session_id" ] || _rebind_reason=fresh
-            _exec_fresh_rebind "$session_dir" "$_rebind_reason" "" "$spawn_kick" "$merge_kick"
+            _exec_fresh_rebind "$session_name" "$session_dir" "$_rebind_reason" "" "$spawn_kick" "$merge_kick"
         else
+            _claude_launch_args "$session_name" "$launch_prompt" --name "$claude_name"
             # shellcheck disable=SC2086
-            cs_run_child $CLAUDE_CODE_BIN ${CS_NATIVE_LAUNCH_ARGS[@]+"${CS_NATIVE_LAUNCH_ARGS[@]}"} --name "$claude_name" ${launch_prompt:+"$launch_prompt"}
+            cs_run_child $CLAUDE_CODE_BIN "${_CS_CLAUDE_ARGS[@]}"
         fi
     fi
+}
+
+# claude's arguments for one start, in _CS_CLAUDE_ARGS: the rails of the
+# session's unattended run while it is going (_unattended_add_rails), then the
+# site's own arguments, then the launch prompt when there is one, in claude's
+# one positional slot. Every site that starts claude builds its command line
+# here, so none can start a going run without its rails. A start of a going
+# run, fresh or a resume, whose launch prompt is none, or only the /color
+# re-apply, which runs no model turn, takes the run's prompt for its queue
+# (_unattended_start_prompt) in its place, so the run works on with nobody
+# there to type; the color is applied again at the first start once the
+# run has ended. Claude Code may switch a fresh start in bypassPermissions
+# to auto mode, and skips that switch when the start has a prompt or
+# resumes (read from the 2.1.332 bundle). Once the command line is built, a
+# refusal is no longer the run's start: claude starts next, so a run that
+# open recorded running is going, and nobody is mailed or parked for a later
+# refusal (_unattended_refused_start). In code-sessions the launch's own
+# choices (_cs_native_launch_options, read from the caller's
+# CS_NATIVE_LAUNCH_ARGS) come between the rails and the site's arguments:
+# the model and effort always, the permission mode only outside a going run,
+# whose rails set bypassPermissions and must not be overridden.
+_CS_CLAUDE_ARGS=()
+_claude_launch_args() {  # session_name, launch_prompt, site arguments...
+    local name="$1" prompt="$2"
+    shift 2
+    _CS_CLAUDE_ARGS=()
+    _unattended_add_rails "$name"
+    local arg skip=""
+    for arg in ${CS_NATIVE_LAUNCH_ARGS[@]+"${CS_NATIVE_LAUNCH_ARGS[@]}"}; do
+        if [ -n "$skip" ]; then
+            skip=""
+            continue
+        fi
+        if [ "$arg" = --permission-mode ] && _unattended_rails_on "$name"; then
+            skip=1
+            continue
+        fi
+        _CS_CLAUDE_ARGS+=("$arg")
+    done
+    _CS_CLAUDE_ARGS+=("$@")
+    case "$prompt" in
+        ''|'/color '*)
+            if _unattended_rails_on "$name" \
+                && { ! prompt=$(_unattended_start_prompt "$name") || [ -z "$prompt" ]; }; then
+                error "$name: cs could not read the unattended run's queue in $SESSIONS_ROOT/$name/.cs, so it cannot give the start the prompt that sets the run working. Fix it, then reopen."
+            fi
+            ;;
+    esac
+    [ -z "$prompt" ] || _CS_CLAUDE_ARGS+=("$prompt")
+    _CS_UNATTENDED_REFUSAL_TO=""
+    _CS_UNATTENDED_WINDOW=""
+    _CS_UNATTENDED_STARTING=""
+    _CS_UNATTENDED_STARTING_QDIR=""
+    _CS_UNATTENDED_STARTING_QUEUED=()
+    _CS_ERROR_DEFER_AT=""
 }
 
 # Locate the bound conversation's transcript for the launch card and context
