@@ -2207,7 +2207,7 @@ CS_KNOWN_SHA256=(
 # runs it, so a payload file that does not
 # match is not the file that was released.
 CS_PAYLOAD_SHA256=(
-    "3a551853f77ecf7bf785ccf1738747793970c2ebea1f233d69d692e4d361584c  bin/cs"
+    "61d00259e3f84ac807cb50ed23c224700835de2e77bedb2ff37664b7ed5f207a  bin/cs"
     "daa73d86fbf428a84f5ef4c1f8fa355d6295c056dbc690eb2e433a8ff03f8437  bin/cs-secrets"
     "0ce7c3503334f7c65682ee8717c8c71e07fda2651bc3430e19fb42ad8fec3edd  bin/cs-codex-thread"
     "663b45248caee172cf8e82a6e7fb5b11b341613e2382c61aef552d87a6d5ee96  bin/cs-statusline"
@@ -2221,8 +2221,8 @@ CS_PAYLOAD_SHA256=(
     "0df470229aed0ca15acdd0ab115d6633dbcd1542e30b64936df5124045f4e6ee  hooks/prompt-rewriter.sh"
     "dd6e555242f0161cdb832249a491a41babe407da745a7ca0b30d9780d045a680  hooks/prompt-rewriter-model.sh"
     "b3704bde599a45a4f2d2a8b0ccd16e01869ef7ba6dcc85e642e306448ded7d44  hooks/prompt-rewriter-vendor.sh"
-    "70cdf69758d383a1a49a9dabb44ba4e43fd15ad4d64eb70d1f77f6b5deca7d32  hooks/unattended-guard.sh"
-    "c923b319764dd6eca668138053f88ade0a4747caeea93d5d1bdaf0a94cedea32  hooks/unattended-policy.md"
+    "d270ca9f7853c1739c72bdd7570fce81449685411e0abc89d8cd2ceae496ec6d  hooks/unattended-guard.sh"
+    "d3f54b76313f5198e4bad71a1ba382a2f0e658ebe3de1c70fecf043052096045  hooks/unattended-policy.md"
     "d25e6d176a030f4724931ab929265c790828b8cd4ddb0ceca7b05d05a98ede87  hooks/unattended-check.sh"
     "46f6e8fa6efc4c46ef18eb25acf9386d12cd46884602ebc7c4970f3ab363bb31  hooks/session-start.sh"
     "be83568579d5f13925f9a1c3d8a66b830ce9210b5957eb70a88e063bc6646fa4  hooks/autosave-commits.sh"
@@ -2239,7 +2239,7 @@ CS_PAYLOAD_SHA256=(
     "60d31e44f63ef96e367eb75ae2e367f267fd42480752d645231f803181732bc9  skills/switch/SKILL.md"
     "0c41bf547a6d437f07f4cf059215a6af9c8aa580122205612ad8bc55da12929c  skills/finish/SKILL.md"
     "3b3d3cf069960d15cb81213c430e43482fc372c813470598d5371f03e2f5f5fa  skills/feature/SKILL.md"
-    "a968b67b2ad85299d823b63c09f3f01563069d78a876a7d1f1c02008ee8274fb  skills/unattended/SKILL.md"
+    "d3b34f7e08baba2d10164aebed2f2c23dfcdd4ecaff6fccd6668dfe64d356aa2  skills/unattended/SKILL.md"
     "7b7b64eee722dd9efdf43c3397ce8c13c0fbdb9c328811aa70b145a14e0ee877  skills/write-as-me/SKILL.md"
     "96a5cdb7d563d4360dd58f7ad91ce55dbbe5cde28d141d5e2aeb13ae9483b4ad  skills/checkpoint/SKILL.md"
     "d3573f7c273360ebe4d6e23341f91c36ccab9fe97eac47150119537a611cb4f7  skills/summary/SKILL.md"

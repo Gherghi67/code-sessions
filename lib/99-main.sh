@@ -704,6 +704,13 @@ main() {
         [ "$engine" = antigravity ] || error "--resume-conversation requires --engine antigravity"
         [ -z "$merge_feature" ] || error "--resume-conversation cannot be combined with -finish"
     fi
+    # An unattended run's rails are Claude Code's sandbox, guard and hooks.
+    # While one is going, the session opens under Claude alone, however
+    # another engine was asked for: --engine, the engine the session's state
+    # records (which the run's shell can write) or a cs -switch relaunch.
+    if _unattended_rails_on "$session_name" && ! cs_engine_supports "$engine" unattended_run; then
+        error "cs $session_name: an unattended run is going in this session, and it runs only under Claude; $engine would open it without the run's rails. Open it with cs $session_name --engine claude, or write parked into $(_unattended_run_dir "$session_name")/state to end the run first."
+    fi
     # Codex runs an encrypted session on a home inside its vault
     # (lib/76-codex-vault.sh), and Antigravity on a $HOME there
     # (lib/79-antigravity-vault.sh). Claude refuses a worktree of an encrypted

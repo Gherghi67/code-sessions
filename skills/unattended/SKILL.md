@@ -209,7 +209,7 @@ whole command; a `*` stands for any text holding no quote, `$`, backslash,
 character for itself. Propose the commands the goal needs that trip Claude
 Code's safety checks, and the narrowest `wh <host> -- <command>` the work or
 a check needs. The never list (`git push`, `gh` writes, `npm publish`,
-`sudo`, `install.sh`, `cs -rm`, `cs -update`, `cs -msg`) is not read past
+`sudo`, `install.sh`, `cs -rm`, `cs -update`, `cs -msg`, `cs -switch`) is not read past
 `wh`: `wh * -- *` lets the run send any of them to a workhorse, so name the
 host and the command. `cs -spawn` refuses a pattern that could admit a `wh`
 call and holds `;`, `&`, `|`, `<`, `>`, a backtick, `$(` or a line break.

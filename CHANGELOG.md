@@ -8,7 +8,7 @@ All notable changes to cs are documented here. Release notes are also available 
 
 ### Features
 - Conversations carried from Claude or Codex appear in Antigravity's scrollback on open with agy 1.5.19. When native replay is unavailable, the history still reaches the model on the first prompt.
-- `/unattended` and `cs -spawn --unattended` run only under Claude. An unattended run works behind Claude Code's sandbox, its permission guard and its hooks, so the spawn refuses with `--engine codex` or `--engine antigravity`, or for a session that would open under either, and an open under Codex or Antigravity refuses a seed that starts one, keeping the seed.
+- `/unattended` and `cs -spawn --unattended` run only under Claude. An unattended run works behind Claude Code's sandbox, its permission guard and its hooks, so the spawn refuses with `--engine codex` or `--engine antigravity`, or for a session that would open under either, and an open under Codex or Antigravity refuses a seed that starts one, keeping the seed. While a run is going it stays under Claude: an open under another engine, whether asked with `--engine` or recorded in the session's state, is refused, `cs -switch` refuses, a pending switch the run's shell writes is not relaunched, and the run's guard refuses `cs -switch` among its never-list commands.
 - The function `cs -shell-init` prints moves the shell for code-sessions' own launch options too (`--engine`, `--model`, `--effort`, `--approve-for-me`, `--native-approval`, `--fresh`, `--resume-conversation`, `--from-handoff`): each opens the session in this terminal, under any engine, so `cs -launch-dir` names its folder. It wraps `cs`; `ccs` and `code-sessions` start the profile launcher and are not wrapped.
 
 ## 2026.12.2

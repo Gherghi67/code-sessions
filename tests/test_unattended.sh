@@ -54,6 +54,7 @@ teardown() {
     export HOME="$SUITE_HOME"
     unset CS_SESSIONS_ROOT CLAUDE_CODE_BIN CS_HOOKS_DIR CS_TMUX_BIN CLAUDE_CODE_STOP_HOOK_BLOCK_CAP CS_CLAUDE_MANAGED_DIR CS_CLAUDE_MANAGED_PREFS_DIR 2>/dev/null || true
     unset CLAUDE_SESSION_NAME CLAUDE_SESSION_DIR CLAUDE_SESSION_META_DIR 2>/dev/null || true
+    unset CODEX_BIN AGY_BIN 2>/dev/null || true
 }
 
 # A brief an unattended run takes: the six feature sections, then the run's
@@ -1958,6 +1959,56 @@ test_remote_is_refused_while_the_run_is_going() {
     assert_eq "" "$(cat "$TEST_TMPDIR/claude-args")" "nothing starts" || return 1
 }
 
+# code-sessions: the run's rails are Claude Code's sandbox, guard and hooks,
+# so while the run is going the session opens under Claude alone, whichever
+# way another engine was asked for: --engine, or the engine the session's
+# state records, which the run's shell can write.
+test_another_engine_is_refused_while_the_run_is_going() {
+    local out err engine stub
+    _deploy_rail_files
+    _claude_records_its_args
+    # Stubs that record a start, so no test run reaches a real codex or agy.
+    mkdir -p "$TEST_TMPDIR/engines"
+    for stub in codex agy; do
+        printf '#!/bin/sh\necho %s >> "%s"\n' "$stub" "$TEST_TMPDIR/engine-starts" > "$TEST_TMPDIR/engines/$stub"
+        chmod +x "$TEST_TMPDIR/engines/$stub"
+    done
+    export CODEX_BIN="$TEST_TMPDIR/engines/codex" AGY_BIN="$TEST_TMPDIR/engines/agy"
+    out=$(_start_run) || { echo "  $out"; return 1; }
+    : > "$TEST_TMPDIR/claude-args"
+    for engine in codex antigravity; do
+        err=$("$CS_BIN" base@feat --engine "$engine" < /dev/null 2>&1 >/dev/null) && { echo "  $engine opened a going run"; return 1; }
+        assert_eq "Error: cs base@feat: an unattended run is going in this session, and it runs only under Claude; $engine would open it without the run's rails. Open it with cs base@feat --engine claude, or write parked into $(RUN)/state to end the run first." \
+            "$err" "--engine $engine is refused" || return 1
+    done
+    { grep -v '^engine:' "$(WT)/.cs/local/state"; printf 'engine: codex\n'; } > "$TEST_TMPDIR/state" \
+        && mv "$TEST_TMPDIR/state" "$(WT)/.cs/local/state" || return 1
+    err=$("$CS_BIN" base@feat < /dev/null 2>&1 >/dev/null) && { echo "  the recorded engine opened a going run"; return 1; }
+    assert_eq "Error: cs base@feat: an unattended run is going in this session, and it runs only under Claude; codex would open it without the run's rails. Open it with cs base@feat --engine claude, or write parked into $(RUN)/state to end the run first." \
+        "$err" "the engine the state records is refused" || return 1
+    assert_eq "" "$(cat "$TEST_TMPDIR/claude-args")" "nothing starts" || return 1
+    assert_not_exists "$TEST_TMPDIR/engine-starts" "neither codex nor agy starts" || return 1
+    assert_eq "running" "$(cat "$(RUN)/state")" "the run is left going" || return 1
+}
+
+# The pending switch lives in the session, which the run's shell writes, so
+# the settle refuses one while the run is going instead of relaunching the
+# session under the engine it names.
+test_settle_refuses_a_switch_while_the_run_is_going() {
+    local out
+    _deploy_rail_files
+    _claude_records_its_args
+    out=$(_start_run) || { echo "  $out"; return 1; }
+    cat >> "$TEST_TMPDIR/claude" << 'STUB'
+printf 'engine=codex\nmode=fresh\nhandoff=h.md\nrun=%s\nmodel=\neffort=\napproval=\n' "$CS_RUN_ID" > "$CS_SESSION_DIR/.cs/local/pending-switch"
+STUB
+    out=$("$CS_BIN" base@feat < /dev/null 2>&1) || { echo "  the open failed: $out"; return 1; }
+    assert_output_contains "$out" "Not switching to codex: an unattended run is going in base@feat, and it runs only under Claude." \
+        "the settle names the run" || return 1
+    assert_not_exists "$(WT)/.cs/local/pending-switch" "the switch is consumed" || return 1
+    assert_eq "running" "$(cat "$(RUN)/state")" "the run is left going" || return 1
+}
+
 # --- the guard ---
 
 # The guard's inputs: permission-request-bash.json is a PermissionRequest
@@ -2284,6 +2335,8 @@ cs -rm|cs -remove base@feat
 cs -update|cs -update
 cs -msg|cs -msg x
 cs -msg|cs -msg base -k result "done"
+cs -switch|cs -switch codex
+cs -switch|cs -switch --check
 CASES
     assert_eq "$(NEVER_DENIAL "git push")" "$(_pre_bash $'git status\ngit push')" "a push on a line of its own" || return 1
     out=$(_guard pre pre-tool-use-bash-subagent '.cwd = $wt | .tool_input.command = "git push"' --arg wt "$(WT)") || return 1
@@ -3270,6 +3323,8 @@ run_test test_launch_refuses_a_seed_over_a_recorded_run
 run_test test_the_seed_preview_lists_the_runs_goal_and_tasks
 run_test test_a_guard_that_is_not_executable_stops_the_open
 run_test test_remote_is_refused_while_the_run_is_going
+run_test test_another_engine_is_refused_while_the_run_is_going
+run_test test_settle_refuses_a_switch_while_the_run_is_going
 run_test test_guard_approves_a_listed_command_when_claude_code_asks
 run_test test_guard_denies_an_unlisted_command_with_the_reroute
 run_test test_guard_allowlist_pattern_does_not_stretch_over_a_chain

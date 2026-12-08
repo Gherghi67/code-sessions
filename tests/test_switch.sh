@@ -310,6 +310,25 @@ test_verb_refuses_the_same_engine() {
     assert_not_exists "$CS_SESSION_DIR/.cs/local/pending-switch" || return 1
 }
 
+# An unattended run works behind rails only Claude Code has, so the verb
+# refuses to move a going run to another engine, --check included.
+test_verb_refuses_while_an_unattended_run_is_going() {
+    local out status arg
+    _fake_run vun claude
+    _arm
+    mkdir -p "$CS_SESSIONS_ROOT/.unattended/vun"
+    printf 'running\n' > "$CS_SESSIONS_ROOT/.unattended/vun/state"
+    for arg in codex --check; do
+        status=0; out=$("$CS_BIN" -switch "$arg" 2>&1) || status=$?
+        [ "$status" -ne 0 ] || { echo "  FAIL: cs -switch $arg moved a going run"; return 1; }
+        assert_eq "Error: cs -switch: an unattended run is going in vun, and it runs only under Claude, so it does not switch engines." \
+            "$(printf '%s\n' "$out" | sed $'s/\033\\[[0-9;]*m//g')" "cs -switch $arg names the run" || return 1
+    done
+    assert_not_exists "$CS_SESSION_DIR/.cs/local/pending-switch" || return 1
+    printf 'parked\n' > "$CS_SESSIONS_ROOT/.unattended/vun/state"
+    out=$("$CS_BIN" -switch --check 2>&1) || { echo "  FAIL: a parked run must not hold the switch: $out"; return 1; }
+}
+
 test_verb_refusals_name_the_fix_and_write_nothing() {
     local out status dir
     # Outside a session.
@@ -1391,6 +1410,7 @@ run_test test_verb_defaults_to_the_other_engine_and_writes_the_file
 run_test test_verb_from_codex_targets_claude_and_says_quit
 run_test test_verb_refuses_the_same_engine
 run_test test_verb_refusals_name_the_fix_and_write_nothing
+run_test test_verb_refuses_while_an_unattended_run_is_going
 run_test test_verb_refuses_a_second_switch_and_cancel_keeps_the_handoff
 run_test test_check_passes_without_a_handoff_and_writes_nothing
 run_test test_verb_refuses_a_target_without_rotation

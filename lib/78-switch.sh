@@ -173,6 +173,9 @@ cmd_switch() {
         || error "cs -switch runs inside the conversation cs launched; open the session with: cs $name"
     jq -e --arg id "$CS_RUN_ID" '.run_id == $id' "$session_dir/.cs/local/run-lease.json" >/dev/null 2>&1 \
         || error "No live cs run of $name matches this shell's CS_RUN_ID; run cs -switch from the conversation cs launched"
+    # An unattended run works behind rails only Claude Code has.
+    ! _unattended_rails_on "$name" \
+        || error "cs -switch: an unattended run is going in $name, and it runs only under Claude, so it does not switch engines."
     local file
     file=$(_switch_file "$session_dir") \
         || error "$name's vault is locked (.cs/private $(cs_private_state "$session_dir/.cs")); mount it, then run cs -switch again"
@@ -311,6 +314,12 @@ _switch_settle() {  # session_name, session_dir, engine, run_status
 
     if ! cs_engine_known "$target" || [ "$target" = "$engine" ]; then
         printf 'Not switching: the pending switch names no other engine (%s).\n' "${target:-none}" >&2
+        return 0
+    fi
+    # The marker is agent-writable, and an unattended run's shell writes the
+    # session: a going run stays under Claude, as cmd_switch says.
+    if _unattended_rails_on "$name"; then
+        printf 'Not switching to %s: an unattended run is going in %s, and it runs only under Claude.\n' "$target" "$name" >&2
         return 0
     fi
     # The marker lives in the agent-writable session. Recheck capabilities

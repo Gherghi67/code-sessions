@@ -252,6 +252,7 @@ record=$(printf '%s' "$input" | jq -j \
         elif .[0] == "cs" and (.[1] | IN("-rm", "-remove")) then "cs -rm"
         elif .[0] == "cs" and .[1] == "-update" then "cs -update"
         elif .[0] == "cs" and .[1] == "-msg" then "cs -msg"
+        elif .[0] == "cs" and .[1] == "-switch" then "cs -switch"
         else empty end;
     ($excluded | exclusions) as $ex
     | (.tool_input.dangerouslyDisableSandbox // false) as $unsandboxed
