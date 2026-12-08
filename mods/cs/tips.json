@@ -70,7 +70,7 @@
     },
     {
       "id": "cs.shell-init",
-      "text": "to have cs <name> move your shell into the session's folder, so a new pane or tab opens there, run cs -update in a terminal: it offers to add the line that loads cs's shell function to the startup file your shell reads, and shows which"
+      "text": "to have cs <name> move your shell into the session's folder, so a new pane or tab opens there, rerun sh setup.sh from your code-sessions checkout in a terminal: it offers to add the line that loads cs's shell function to the startup file your shell reads, and shows which"
     }
   ]
 }

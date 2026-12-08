@@ -135,7 +135,7 @@ test_declining_the_shell_init_line_is_remembered() {
     cmp -s "$TEST_TMPDIR/si-no.want" "$home/.zshrc" \
         || { echo "  FAIL: a no changed ~/.zshrc:"; cat "$home/.zshrc"; return 1; }
     assert_file_exists "$home/config/cs/shell-init-declined" "the no is recorded" || return 1
-    grep -qxF "   · Not added. You won't be asked again; to be asked, remove $home/config/cs/shell-init-declined and run cs -update." "$TEST_TMPDIR/si-no.out" \
+    grep -qxF "   · Not added. You won't be asked again; to be asked, remove $home/config/cs/shell-init-declined and rerun sh setup.sh." "$TEST_TMPDIR/si-no.out" \
         || { echo "  FAIL: the decline does not say it is remembered"; cat "$TEST_TMPDIR/si-no.out"; return 1; }
     _install_answering_shell_init "$home" /bin/zsh none si-no-again || return 1
     cmp -s "$TEST_TMPDIR/si-no.want" "$home/.zshrc" \

@@ -906,7 +906,7 @@ test_install_leaves_out_a_cs_tips_file_the_user_took_out() {
         out=$(HOME="$home" bash "$INSTALL_SH" 2>&1 < /dev/null) || { echo "  FAIL: $run install.sh exited non-zero"; return 1; }
         assert_eq '{}' "$(jq -c .spinnerTipsOverride "$f")" "spinnerTipsOverride after the $run install" || return 1
         assert_eq "declined" "$(cat "$home/.config/cs/tips-file")" "the tips-file record after the $run install" || return 1
-        assert_eq "Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $home/.config/cs/tips-file; to have it back, delete that file and run cs -update" \
+        assert_eq "Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $home/.config/cs/tips-file; to have it back, delete that file and rerun sh setup.sh" \
             "$(_tips_lines "$out")" "the $run install's tips line" || return 1
     done
 }
@@ -932,7 +932,7 @@ test_install_names_no_tips_file_after_a_decline() {
     out=$(HOME="$home" bash "$INSTALL_SH" 2>&1 < /dev/null) || { echo "  FAIL: install.sh exited non-zero"; return 1; }
     assert_eq 'null' "$(jq -c .spinnerTipsOverride "$home/.claude/settings.json")" "spinnerTipsOverride after install" || return 1
     assert_eq "declined" "$(cat "$home/.config/cs/tips-file")" "the tips-file record after install" || return 1
-    assert_eq "Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $home/.config/cs/tips-file; to have it back, delete that file and run cs -update" \
+    assert_eq "Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $home/.config/cs/tips-file; to have it back, delete that file and rerun sh setup.sh" \
         "$(_tips_lines "$out")" "install's tips line" || return 1
 }
 
@@ -993,7 +993,7 @@ test_install_reads_a_tips_record_it_cannot_parse_as_declined() {
     assert_eq 'null' "$(jq -c .spinnerTipsOverride "$home/.claude/settings.json")" "spinnerTipsOverride after install" || return 1
     assert_eq "maybe" "$(cat "$home/.config/cs/tips-file")" "the tips-file record after install" || return 1
     assert_eq "Spinner tips: $home/.config/cs/tips-file holds neither named nor declined, so cs's tip is kept out as declined
-Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $home/.config/cs/tips-file; to have it back, delete that file and run cs -update" \
+Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $home/.config/cs/tips-file; to have it back, delete that file and rerun sh setup.sh" \
         "$(_tips_lines "$out")" "install's tips lines" || return 1
 }
 

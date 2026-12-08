@@ -43,7 +43,7 @@ cmd_pick() {
 # and the function then only runs cs. Every status is caught, so zsh's
 # ERR_RETURN never ends the function before cs runs or the shell moves.
 cmd_shell_init() {
-    [ $# -eq 0 ] || error "Usage: cs -shell-init (takes no arguments; cs -update in a terminal offers to add eval \"\$(command cs -shell-init)\" to the startup file your shell reads)"
+    [ $# -eq 0 ] || error "Usage: cs -shell-init (takes no arguments; sh setup.sh in a terminal offers to add eval \"\$(command cs -shell-init)\" to the startup file your shell reads)"
     cat <<'EOF'
 # cs shell integration, from cs -shell-init: cs <name> moves this shell into
 # the session's folder before claude starts and after it exits.

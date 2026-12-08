@@ -2207,7 +2207,7 @@ CS_KNOWN_SHA256=(
 # runs it, so a payload file that does not
 # match is not the file that was released.
 CS_PAYLOAD_SHA256=(
-    "e50da57d74e80de2d17763cb1202bb26a9956bf4802d672c75cbba4de624c982  bin/cs"
+    "31c6afd389f06978ebfc32bd39126355919e4ef27f7fae6a030fcb68afe445b4  bin/cs"
     "daa73d86fbf428a84f5ef4c1f8fa355d6295c056dbc690eb2e433a8ff03f8437  bin/cs-secrets"
     "0ce7c3503334f7c65682ee8717c8c71e07fda2651bc3430e19fb42ad8fec3edd  bin/cs-codex-thread"
     "663b45248caee172cf8e82a6e7fb5b11b341613e2382c61aef552d87a6d5ee96  bin/cs-statusline"
@@ -2256,7 +2256,7 @@ CS_PAYLOAD_SHA256=(
     "a999b85473187e2d79fa94f8e3f5532a4510939114032f692e2e9003a155f40b  mods/cs/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs/hooks/hooks.json"
     "89698eed0381f346b0e11ed876be7497d6e5a9d08e9bdb8fdeca16a6c2d3bda7  mods/cs/hooks/register.tsx"
-    "d9cd57929b4f8a3d3b3c456fff08c20be36163a7b78768dbc54ca30f20f8bd75  mods/cs/tips.json"
+    "bcc545dd47cb7bbf126701250cb0482888c5cc360b99f9be563428203cae7eff  mods/cs/tips.json"
     "2f8d4b45beddd0b27b050f1c2eb08ebb25552b4dea5f33b9398318a2ef636985  mods/cs-update/.claude-plugin/plugin.json"
     "529fd7aa9b22d012870c0a106899b65f6a37eac022c7ffb77898042038e03167  mods/cs-update/hooks/hooks.json"
     "89a78b6a0eda7e4b2018538a5ccb5034fcbf13fd7e7060a366d8d596a33eb777  mods/cs-update/hooks/register.tsx"
@@ -3366,7 +3366,7 @@ else
             info_more "You won't be asked again. $2"
         else
             warn "$1"
-            warn_more "(could not record the choice in $_statusline_declined, so cs -update will ask again)"
+            warn_more "(could not record the choice in $_statusline_declined, so the next sh setup.sh asks again)"
         fi
     }
 
@@ -3579,7 +3579,7 @@ else
             && { printf '%s\n' "$1" > "$_tips_record_file"; } 2>/dev/null
     }
     _tips_not_deployed="Spinner tips: $SKILLS_DIR/cs/tips.json was not deployed as a file, so cs's tip is not in Claude Code's tips"
-    _tips_kept_out="Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $_tips_record_file; to have it back, delete that file and run cs -update"
+    _tips_kept_out="Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $_tips_record_file; to have it back, delete that file and rerun sh setup.sh"
     _tips_name=""
     case "$_tips_record:$_tips_state" in
         *:foreign)
@@ -3602,7 +3602,7 @@ else
         none:cs)
             # Named by an install from before the record.
             _write_tips_record named \
-                || warn "Spinner tips: could not write $_tips_record_file, so if you take cs's tipsFile out, cs -update puts it back"
+                || warn "Spinner tips: could not write $_tips_record_file, so if you take cs's tipsFile out, the next sh setup.sh puts it back"
             [ -n "$_cs_tips_deployed" ] || warn "$_tips_not_deployed"
             ;;
         named:cs)
@@ -3700,7 +3700,7 @@ else
         file="$(_cs_keybindings_file)"
         if [ -e "$file" ]; then
             if ! _cs_keybindings_shape_ok "$file"; then
-                warn "Rotate/wrap keys: $file is not JSON with a \"bindings\" array; left as it is. Fix it, then run cs -update."
+                warn "Rotate/wrap keys: $file is not JSON with a \"bindings\" array; left as it is. Fix it, then rerun sh setup.sh."
                 return 1
             fi
             doc=$(cat "$file") || { warn "Rotate/wrap keys: could not read $file"; return 1; }
@@ -3808,7 +3808,7 @@ else
     case "$_rotate_wrap_keys_answer" in
         yes) ;;
         no)
-            info "Rotate/wrap keys: not bound (declined earlier). To be asked again, remove $_rotate_wrap_keys_answer_file and run cs -update."
+            info "Rotate/wrap keys: not bound (declined earlier). To be asked again, remove $_rotate_wrap_keys_answer_file and rerun sh setup.sh."
             ;;
         *)
             _rotate_wrap_keys_answer=""
@@ -3831,10 +3831,10 @@ else
                         && printf '%s\n' "$_rotate_wrap_keys_answer" > "$_rotate_wrap_keys_answer_file"; } 2>/dev/null; then
                     warn "Rotate/wrap keys: the answer could not be recorded in $_rotate_wrap_keys_answer_file, so the next install asks again."
                 elif [ "$_rotate_wrap_keys_answer" = no ]; then
-                    info "Rotate/wrap keys: not bound. You won't be asked again; to change that, remove $_rotate_wrap_keys_answer_file and run cs -update."
+                    info "Rotate/wrap keys: not bound. You won't be asked again; to change that, remove $_rotate_wrap_keys_answer_file and rerun sh setup.sh."
                 fi
             else
-                info "Rotate/wrap keys: not bound. To bind Ctrl+X R to /rotate, Ctrl+X W to /wrap and Ctrl+X 1/2 to the cs band, run cs -update in a terminal."
+                info "Rotate/wrap keys: not bound. To bind Ctrl+X R to /rotate, Ctrl+X W to /wrap and Ctrl+X 1/2 to the cs band, rerun sh setup.sh in a terminal."
             fi
             ;;
     esac
@@ -4017,7 +4017,7 @@ if [ -n "$_shell_init_rc" ]; then
                 ;;
             no)
                 if { mkdir -p "$(dirname "$_shell_init_declined")" && : > "$_shell_init_declined"; } 2>/dev/null; then
-                    info "Not added. You won't be asked again; to be asked, remove $_shell_init_declined and run cs -update."
+                    info "Not added. You won't be asked again; to be asked, remove $_shell_init_declined and rerun sh setup.sh."
                 else
                     warn "Not added. The answer could not be recorded in $_shell_init_declined, so the next install asks again."
                 fi

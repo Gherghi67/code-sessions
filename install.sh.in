@@ -1237,7 +1237,7 @@ else
             info_more "You won't be asked again. $2"
         else
             warn "$1"
-            warn_more "(could not record the choice in $_statusline_declined, so cs -update will ask again)"
+            warn_more "(could not record the choice in $_statusline_declined, so the next sh setup.sh asks again)"
         fi
     }
 
@@ -1450,7 +1450,7 @@ else
             && { printf '%s\n' "$1" > "$_tips_record_file"; } 2>/dev/null
     }
     _tips_not_deployed="Spinner tips: $SKILLS_DIR/cs/tips.json was not deployed as a file, so cs's tip is not in Claude Code's tips"
-    _tips_kept_out="Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $_tips_record_file; to have it back, delete that file and run cs -update"
+    _tips_kept_out="Spinner tips: cs's tip stays out of Claude Code's tips, as recorded in $_tips_record_file; to have it back, delete that file and rerun sh setup.sh"
     _tips_name=""
     case "$_tips_record:$_tips_state" in
         *:foreign)
@@ -1473,7 +1473,7 @@ else
         none:cs)
             # Named by an install from before the record.
             _write_tips_record named \
-                || warn "Spinner tips: could not write $_tips_record_file, so if you take cs's tipsFile out, cs -update puts it back"
+                || warn "Spinner tips: could not write $_tips_record_file, so if you take cs's tipsFile out, the next sh setup.sh puts it back"
             [ -n "$_cs_tips_deployed" ] || warn "$_tips_not_deployed"
             ;;
         named:cs)
@@ -1571,7 +1571,7 @@ else
         file="$(_cs_keybindings_file)"
         if [ -e "$file" ]; then
             if ! _cs_keybindings_shape_ok "$file"; then
-                warn "Rotate/wrap keys: $file is not JSON with a \"bindings\" array; left as it is. Fix it, then run cs -update."
+                warn "Rotate/wrap keys: $file is not JSON with a \"bindings\" array; left as it is. Fix it, then rerun sh setup.sh."
                 return 1
             fi
             doc=$(cat "$file") || { warn "Rotate/wrap keys: could not read $file"; return 1; }
@@ -1679,7 +1679,7 @@ else
     case "$_rotate_wrap_keys_answer" in
         yes) ;;
         no)
-            info "Rotate/wrap keys: not bound (declined earlier). To be asked again, remove $_rotate_wrap_keys_answer_file and run cs -update."
+            info "Rotate/wrap keys: not bound (declined earlier). To be asked again, remove $_rotate_wrap_keys_answer_file and rerun sh setup.sh."
             ;;
         *)
             _rotate_wrap_keys_answer=""
@@ -1702,10 +1702,10 @@ else
                         && printf '%s\n' "$_rotate_wrap_keys_answer" > "$_rotate_wrap_keys_answer_file"; } 2>/dev/null; then
                     warn "Rotate/wrap keys: the answer could not be recorded in $_rotate_wrap_keys_answer_file, so the next install asks again."
                 elif [ "$_rotate_wrap_keys_answer" = no ]; then
-                    info "Rotate/wrap keys: not bound. You won't be asked again; to change that, remove $_rotate_wrap_keys_answer_file and run cs -update."
+                    info "Rotate/wrap keys: not bound. You won't be asked again; to change that, remove $_rotate_wrap_keys_answer_file and rerun sh setup.sh."
                 fi
             else
-                info "Rotate/wrap keys: not bound. To bind Ctrl+X R to /rotate, Ctrl+X W to /wrap and Ctrl+X 1/2 to the cs band, run cs -update in a terminal."
+                info "Rotate/wrap keys: not bound. To bind Ctrl+X R to /rotate, Ctrl+X W to /wrap and Ctrl+X 1/2 to the cs band, rerun sh setup.sh in a terminal."
             fi
             ;;
     esac
@@ -1888,7 +1888,7 @@ if [ -n "$_shell_init_rc" ]; then
                 ;;
             no)
                 if { mkdir -p "$(dirname "$_shell_init_declined")" && : > "$_shell_init_declined"; } 2>/dev/null; then
-                    info "Not added. You won't be asked again; to be asked, remove $_shell_init_declined and run cs -update."
+                    info "Not added. You won't be asked again; to be asked, remove $_shell_init_declined and rerun sh setup.sh."
                 else
                     warn "Not added. The answer could not be recorded in $_shell_init_declined, so the next install asks again."
                 fi
