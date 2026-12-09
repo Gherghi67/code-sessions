@@ -47,6 +47,25 @@ main() {
     # walked-in front end and declines to clear its own lock. cs never reads the
     # variable, so dropping it here costs nothing and covers every exec path.
     unset CS_RESOLVED_FROM
+    # Set on the cs run_tui hands the picker's choice to, and by the function
+    # cs -shell-init prints on the launch of the choice cs -pick printed (empty
+    # on any other launch): the picker asked before it named a new session,
+    # so this launch does not ask again.
+    # Read once here and kept from everything this run starts, save the
+    # relaunch an accepted update ends with (offer_update_at_launch).
+    local create_confirmed="${_CS_CREATE_CONFIRMED:-}"
+    unset _CS_CREATE_CONFIRMED
+
+    # cs -launch-dir <arguments> (hidden: asked by the function cs -shell-init
+    # prints): read <arguments> exactly as a launch reads them, and print the
+    # folder claude would start in when they open an existing session in this
+    # terminal, opening nothing. Anything else prints nothing: a new name, a
+    # verb, --remote, the picker. A name cs refuses fails as the launch would.
+    local launch_dir_only=""
+    if [ "${1:-}" = "-launch-dir" ]; then
+        launch_dir_only="true"
+        shift
+    fi
 
     # A launcher that composes `<binary> -- <operands>` hands cs the POSIX
     # end-of-options separator, which the unknown-verb arm read as a command
@@ -56,6 +75,7 @@ main() {
     fi
 
     if [ $# -eq 0 ]; then
+        [ -z "$launch_dir_only" ] || return 0
         if [ -t 1 ]; then
             # Bare cs is the picker everywhere, a session directory included;
             # `cs .` is the explicit way to open the session you stand in.
@@ -75,6 +95,10 @@ main() {
     fi
 
     local cmd="$1"
+
+    if [ -n "$launch_dir_only" ]; then
+        case "$cmd" in -*) return 0 ;; esac
+    fi
 
     # `cs <verb> --help` before the arms: each one resolves a session or parses
     # its own arguments first, so the flag would arrive as data. -secrets is
@@ -122,6 +146,15 @@ main() {
                 adopt_session "$@"
             fi
             return 0
+            ;;
+        -shell-init)
+            shift
+            cmd_shell_init "$@"
+            return 0
+            ;;
+        -pick) # hidden: asked by the function cs -shell-init prints
+            cmd_pick
+            return $?
             ;;
         -complete) # hidden: shell-completion plumbing, not a user-facing command
             cmd_complete "${2:-}"
@@ -338,11 +371,27 @@ main() {
     fi
     # `cs <name> <verb> --help` — same reasoning as the global form above,
     # including the -secrets exemption.
+    if [ -n "$launch_dir_only" ] && _is_help_flag "${2:-}"; then
+        return 0
+    fi
     case "${1:-}" in
         -secrets) ;;
         -*) if _is_help_flag "${2:-}"; then show_verb_help "$1"; return $?; fi ;;
     esac
     while [ $# -gt 0 ]; do
+        # A verb runs instead of claude, and --remote serves the session
+        # rather than opening claude here: no launch folder for either.
+        # code-sessions' own launch options open the session here too, under
+        # whichever engine, so they keep the launch folder.
+        if [ -n "$launch_dir_only" ]; then
+            case "$1" in
+                --force|--resume|-finish) ;;
+                --engine|--model|--effort|--approve-for-me|--native-approval) ;;
+                --engine=*|--model=*|--effort=*) ;;
+                --fresh|--resume-conversation|--from-handoff) ;;
+                *) return 0 ;;
+            esac
+        fi
         case "$1" in
             --model|--effort)
                 [ $# -ge 2 ] || error "$1 needs a value"
@@ -620,6 +669,8 @@ main() {
     if [ -n "$remote_mode" ] && [ -z "$remote_flag" ]; then
         error "--permission-mode is an option of --remote: cs $session_name --remote --permission-mode $remote_mode"
     fi
+    # A launch opens the session under the name it has on disk.
+    [ -n "$wt_base" ] || session_name=$(_on_disk_session_name "$session_name")
     local remote_in_window=""
     if [ -n "$remote_flag" ]; then
         [ -z "$force_flag" ] \
@@ -628,6 +679,8 @@ main() {
             || error "--resume cannot be used with --remote: a served session never asks whether to resume."
         [ -z "$merge_feature" ] \
             || error "-finish cannot be used with --remote: remote-control takes no prompt to run /finish with."
+        ! _unattended_rails_on "$session_name" \
+            || error "cs $session_name --remote: an unattended run is going in this session, and remote-control would serve it without the run's rails. Open it with cs $session_name."
         # Set only on the command _remote_open_window gives the server's tmux
         # window, and kept from everything this run starts.
         remote_in_window="${CS_REMOTE_WINDOW:-}"
@@ -635,11 +688,29 @@ main() {
     fi
 
     local session_dir="$SESSIONS_ROOT/$session_name"
+    # An adopted session is a link into its project. A link whose project is
+    # gone opens nothing, and creating a session under its name would fail
+    # on the link.
+    if [ -L "$session_dir" ] && [ ! -e "$session_dir" ]; then
+        error "Session '$session_name' links to $(readlink "$session_dir"), which does not exist. Restore the project there, or remove the link: rm $(_sq "$session_dir")"
+    fi
+    # -finish lands a feature in a session that exists: refused here, before
+    # any question, rather than after creating the session.
+    if [ -n "$merge_feature" ] && [ ! -d "$session_dir" ]; then
+        error "No session '$session_name' to finish feature '$merge_feature' into. List sessions with: cs -list"
+    fi
     local engine
     engine=$(_session_engine "$session_dir" "$explicit_engine")
     if [ -n "$_cs_agy_resume_id" ]; then
         [ "$engine" = antigravity ] || error "--resume-conversation requires --engine antigravity"
         [ -z "$merge_feature" ] || error "--resume-conversation cannot be combined with -finish"
+    fi
+    # An unattended run's rails are Claude Code's sandbox, guard and hooks.
+    # While one is going, the session opens under Claude alone, however
+    # another engine was asked for: --engine, the engine the session's state
+    # records (which the run's shell can write) or a cs -switch relaunch.
+    if _unattended_rails_on "$session_name" && ! cs_engine_supports "$engine" unattended_run; then
+        error "cs $session_name: an unattended run is going in this session, and it runs only under Claude; $engine would open it without the run's rails. Open it with cs $session_name --engine claude, or write parked into $(_unattended_run_dir "$session_name")/state to end the run first."
     fi
     # Codex runs an encrypted session on a home inside its vault
     # (lib/76-codex-vault.sh), and Antigravity on a $HOME there
@@ -690,6 +761,10 @@ main() {
             fi
         fi
     fi
+    if [ -n "$launch_dir_only" ]; then
+        _print_launch_dir "$session_dir"
+        return 0
+    fi
 
     # The launch's own settings come from the session it opens: its file
     # outranks the machine's for the update check below, the theme the launch
@@ -708,15 +783,24 @@ main() {
     # Check for updates (non-blocking), then offer one on a terminal before
     # anything below opens or claims the session.
     check_update_notify
-    offer_update_at_launch ${launch_argv[@]+"${launch_argv[@]}"}
-    # The window mark _cs_tmux_window sets is the offer's alone: kept from
-    # everything this run starts.
+    offer_update_at_launch "$create_confirmed" ${launch_argv[@]+"${launch_argv[@]}"}
+    # The window mark _cs_tmux_window sets: read by the offer above and by
+    # the question before a new session is created, and kept from everything
+    # this run starts.
+    local launch_unattended="${CS_UNATTENDED:-}"
     unset CS_UNATTENDED
+    # No question before creating a session in a window cs opened, nor after
+    # the picker asked.
+    local no_create_question="${launch_unattended:-$create_confirmed}"
 
     if [ -n "$remote_flag" ]; then
         _remote_claude_bin "$remote_mode"
         remote_mode="$_CS_REMOTE_MODE"
         if [ -n "${TMUX:-}" ] && [ -z "$remote_in_window" ]; then
+            # The window's own run asks nobody, so a person who typed a new
+            # name is asked here, before the window opens.
+            [ -n "$wt_base" ] || [ -d "$session_dir" ] \
+                || _confirm_new_session "$session_name" "$no_create_question"
             _remote_open_window "$session_name" "$remote_mode"
             return 0
         fi
@@ -794,6 +878,11 @@ main() {
             cs_engine_call "$engine" prepare_workspace "$session_dir" worktree
         fi
     elif [ ! -d "$session_dir" ]; then
+        # A name cs -spawn staged a seed for is no typo, and the launch asks
+        # the person before it takes the seed. --remote leaves the seed
+        # staged and asks nothing about it, so the name is asked about.
+        [ -z "$remote_flag" ] && [ -f "$SESSIONS_ROOT/.spawn/$session_name.seed" ] \
+            || _confirm_new_session "$session_name" "$no_create_question"
         is_new="true"
         create_session_structure "$session_dir" "$engine"
         # cs created this directory, so its mode is cs's to set. The adopt path

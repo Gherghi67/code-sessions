@@ -123,7 +123,7 @@ test_picker_preserves_each_argument_line() {
     printf '%s\n' '#!/usr/bin/env bash' "printf '%s\\n' picked --model 'provider/model with spaces' --effort high" > "$CS_PICKER_STUB"
     cat > "$wrapper" <<'WRAPPER'
 #!/usr/bin/env bash
-if [ "${1:-}" = picked ]; then printf '%s\n' "$@" > "$CS_PICKER_ARGS"; exit 0; fi
+if [ "${1:-}" = picked ]; then printf '%s\n' "$@" > "$CS_PICKER_ARGS"; printf '%s\n' "${_CS_CREATE_CONFIRMED-unset}" > "$CS_PICKER_ARGS.mark"; exit 0; fi
 source "$CS_PICKER_LIB"
 _tui_bin() { printf '%s\n' "$CS_PICKER_STUB"; }
 _export_term_theme() { :; }
@@ -133,6 +133,9 @@ WRAPPER
     CS_PICKER_LIB="$SCRIPT_DIR/../lib/65-sessions.sh" "$wrapper" || return 1
     assert_eq 'provider/model with spaces' "$(sed -n '3p' "$CS_PICKER_ARGS")" || return 1
     assert_eq 5 "$(wc -l < "$CS_PICKER_ARGS" | tr -d ' ')" || return 1
+    # The picker asked its New Session question, so the cs it hands a name
+    # with flags to does not ask again.
+    assert_eq 1 "$(cat "$CS_PICKER_ARGS.mark")" "the hand-off with flags carries _CS_CREATE_CONFIRMED" || return 1
 }
 
 test_login_refresh_keeps_a_config_symlink() {

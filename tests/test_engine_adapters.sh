@@ -278,6 +278,24 @@ test_capabilities_are_exact_and_runtime_independent() {
     fi
 }
 
+# Only the Claude adapter runs an unattended run: its rails are Claude Code's
+# sandbox, permission guard and hooks.
+test_only_claude_declares_unattended_run() {
+    cs_engine_supports claude unattended_run || { echo '  FAIL: Claude must declare unattended_run'; return 1; }
+    if cs_engine_supports codex unattended_run; then
+        echo '  FAIL: Codex must not declare unattended_run'
+        return 1
+    fi
+    # This suite loads no Antigravity adapter; its capabilities come from
+    # its own fragment.
+    if ( source "$SCRIPT_DIR/../lib/79-antigravity.sh" && cs_engine_supports antigravity unattended_run ); then
+        echo '  FAIL: Antigravity must not declare unattended_run'
+        return 1
+    fi
+    ( source "$SCRIPT_DIR/../lib/79-antigravity.sh" && cs_engine_supports antigravity task_queue ) \
+        || { echo '  FAIL: fixture: the Antigravity fragment must answer its capabilities here'; return 1; }
+}
+
 test_fake_dependencies_do_not_require_native_runtimes() {
     local dependencies status=0
     dependencies=$(cs_engine_call fixture dependencies) || status=$?
@@ -331,6 +349,7 @@ run_test test_fake_adapter_forwards_exact_arguments_and_status
 run_test test_unknown_engine_and_operation_fail_without_invocation
 run_test test_missing_handler_fails_without_side_effect
 run_test test_capabilities_are_exact_and_runtime_independent
+run_test test_only_claude_declares_unattended_run
 run_test test_engine_verb_reports_the_running_engine
 run_test test_engine_verb_falls_back_to_the_saved_engine
 run_test test_engine_verb_supports_answers_by_exit_status

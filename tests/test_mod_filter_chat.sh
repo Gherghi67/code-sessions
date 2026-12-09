@@ -11,7 +11,7 @@ teardown() { :; }
 
 # The one shape every session registers (rationale decision 1): its exact
 # inventory, as `claude plugin validate` prints it.
-HOOKS_LINE='./register.tsx hooks: session.start, command.run{command=filter-chat}, ui.press{plugin=cs, element=cs-filter-chat}, ui.render{component=UserMessage}, ui.render{component=AssistantMessage}, ui.render{component=ToolUse}, ui.render{component=ToolGroup}, ui.render{component=ToolResult}, ui.render{component=ToolProgress}, ui.render{component=TurnDuration}, ui.render{component=CommandOutput}, ui.render{component=SessionMode}'
+HOOKS_LINE='./register.tsx hooks: session.start, command.run{command=filter-chat}, ui.press{plugin=cs, element=cs-filter-chat} (default matcher key: component), ui.render{component=UserMessage}, ui.render{component=AssistantMessage}, ui.render{component=ToolUse}, ui.render{component=ToolGroup}, ui.render{component=ToolResult}, ui.render{component=ToolProgress}, ui.render{component=TurnDuration}, ui.render{component=CommandOutput}, ui.render{component=SessionMode}'
 
 test_mod_manifest_names_the_plugin_and_its_module_and_declares_no_state() {
     local manifest="$MOD/.claude-plugin/plugin.json"
@@ -74,7 +74,7 @@ test_mod_validate_inventories_the_one_shape() {
         return 77
     fi
     local line
-    line="$(grep -F './register.tsx hooks:' <<< "$out" | sed 's/^[^.]*//; s/ (default matcher key: [^)]*)//g')"
+    line="$(grep -F './register.tsx hooks:' <<< "$out" | sed 's/^[^.]*//')"
     assert_eq "$HOOKS_LINE" "$line" "the exact hooks inventory" || return 1
 }
 

@@ -77,6 +77,11 @@ _cs_run_cleanup_carry() {
 _cs_run_cleanup() {
     [ "${_cs_run_active:-0}" = 1 ] || return 0
     _cs_run_stop_helper
+    # An unattended run's open that stopped before claude started parks the
+    # run, or sets its seed aside and mails the spawner, and prints the
+    # refusal it deferred (lib/52-unattended.sh). It runs before the seed is
+    # put back, since setting the seed aside takes the claim.
+    if declare -F _unattended_refused_start >/dev/null; then _unattended_refused_start || true; fi
     if declare -F _spawn_put_back_claim >/dev/null; then _spawn_put_back_claim || true; fi
     # A signal can arrive while a child runs. Reap it before releasing the lease.
     if [ -n "${_cs_run_child_pid:-}" ]; then
@@ -171,6 +176,9 @@ cs_run_child() {  # executable, arguments...
     if [ -n "${_cs_run_helper_dir:-}" ]; then
         _cs_run_publish_child "$_cs_run_helper_dir" "$_cs_run_child_pid" || true
     fi
+    # The start goes to the child now: from here the end of the open is not
+    # an unattended run's refused start (lib/52-unattended.sh).
+    if declare -F _unattended_start_handed_over >/dev/null; then _unattended_start_handed_over; fi
     printf 'run\n' > "$_cs_run_gate"
     wait "$_cs_run_child_pid" || status=$?
     _cs_run_native_status="$status"

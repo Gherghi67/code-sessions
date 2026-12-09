@@ -341,6 +341,10 @@ export CS_BAND_PROMPTS="1"
 export CS_BAND_PROMPT="latest"   # latest | read
 export CS_BAND_BARS="10"         # this is the default
 
+# The most columns a picture the cs-images mod draws takes, 8 to 180; it
+# takes at most half as many rows (see the images mod in hooks.md).
+export CS_IMAGE_COLUMNS="80"   # this is the default
+
 # Forced rotation with grace (on at 80 unless set): once a turn ends with context
 # at or past this percentage the mod runs /rotate itself, once per
 # conversation, then counts down for 20 seconds beside its key and runs the /clear
@@ -348,7 +352,9 @@ export CS_BAND_BARS="10"         # this is the default
 # prompt stops the countdown. On at 80 unless set; `off` or `0` disables it,
 # and a value that is not a number from 1 to 100 falls back to 80 rather than off. A
 # conversation born of a /clear that already starts past it is never forced
-# (a toast says so once); one met at launch or through /resume is.
+# (a toast says so once); one met at launch or through /resume is. While a
+# task queue runs, cs asks for the rotation itself, between two tasks, at the
+# same percentage (see CS_ROTATE_DEADLINE below).
 export CS_ROTATE_FORCE_CTX="80"
 
 # Narrative rotation: rotate when the live file passes MAX, keep about KEEP bytes
@@ -361,6 +367,13 @@ export CS_QUEUE_MAX_CTX="85"
 export CS_QUEUE_MAX_5H="85"
 export CS_CODEX_QUEUE_MAX_TASKS="10"  # fallback when a Codex usage reading is missing
 
+# Queue rotation: a queue run whose context reaches CS_ROTATE_FORCE_CTX rotates
+# the conversation between two tasks rather than stop at CS_QUEUE_MAX_CTX. This
+# is how many seconds it waits for the /clear before it goes on in the same
+# conversation. The /clear's countdown lasts 20 seconds, so a deadline that
+# short ends every rotation before its /clear.
+export CS_ROTATE_DEADLINE="180"   # this is the default
+
 # Mail wakes: how many a turn boundary may fire between user prompts,
 # and the switch that silences them entirely (see hooks.md)
 export CS_MAIL_WAKE_MAX="5"   # this is the default
@@ -372,7 +385,9 @@ export CS_NO_MAIL_WAKE="1"
 # since Claude Code's file watch arms only once session start has finished; 0
 # writes once, with no retry. A non-numeric value falls back to the default.
 # The opt-out restores the previous behaviour, where the rotation waits for a
-# word from you.
+# word from you. With it set a queue run does not rotate at
+# CS_ROTATE_FORCE_CTX, as nothing would start the fresh conversation: it
+# stops at CS_QUEUE_MAX_CTX.
 export CS_ROTATION_KICK_DELAY="2"   # this is the default
 export CS_NO_ROTATION_WAKE="1"
 
@@ -583,6 +598,7 @@ stays with its session.
 | `CS_BAND_BARS` | a whole number of 1 to 3 digits | 10 | by your next prompt |
 | `CS_NO_ROTATION_WAKE` | `1` (on) or `0` (off) | off | at the next `/clear` or launch |
 | `CS_ROTATION_KICK_DELAY` | seconds, 1 to 7 digits | 2 | at the next rotation |
+| `CS_ROTATE_DEADLINE` | seconds, 1 to 7 digits | 180 | at the next rotation |
 | `CS_REWRITE_PROVIDER` | `claude`, `claude-api`, `openai`, `openai-api`, `gemini`, `gemini-api`, `grok`, `xai` | claude | at the next ctrl+g |
 | `CS_REWRITE_MODEL` | letters, digits and `. _ : / -`, starting with a letter or digit, at most 128 characters | per provider | at the next ctrl+g |
 | `CS_REWRITE_TIMEOUT` | seconds, 1 to 7 digits | 25 | at the next ctrl+g |
@@ -593,6 +609,7 @@ stays with its session.
 | `CS_NO_ITERM2` | `1` (on) or `0` (off) | off | the tab title, the bell bounce and the status line's iTerm reads: now; the launch's iTerm tmux path: at the next launch |
 | `CS_NERD_FONTS` | `1` (on) or `0` (off) | off | at the next cs command |
 | `CS_FILTER_CHAT` | `1` (on) or `0` (off) | off | `/filter-chat` and its key: now. Here or in a shell: the next launch |
+| `CS_IMAGE_COLUMNS` | a whole number from 8 to 180 | 80 | by your next prompt |
 | `CS_NO_TASK_TOOLS` | `1` (on) or `0` (off) | off | at the next launch |
 | `CS_NO_UPDATE_CHECK` | `1` (on) or `0` (off) | off | at the next launch |
 | `CS_NO_FUNCTION_HOOKS` | `1` (on) or `0` (off) | off | at the next launch; on, no mod loads, the cs panel included |
@@ -753,6 +770,19 @@ terminal cell's height divided by its width, 2 by default. It accepts finite
 numbers from 1 to 5. Any other value uses 2 and writes one debug line naming
 the value. Nothing reports a terminal's cell shape to a mod. A line height
 of 1.5 needs a ratio of 3.
+
+The cs setting `CS_IMAGE_COLUMNS`, in the `Terminal` group of `/cs`, sizes
+pictures. Change it in `/cs`, with `cs -config set`, or export it in the
+shell that launches cs (see [Settings file](#settings-file)); an export wins
+over both files. A change applies by your next prompt.
+
+| Setting | Values | Default | What it does |
+|---------|--------|---------|--------------|
+| `CS_IMAGE_COLUMNS` | a whole number from 8 to 180 | `80` | The most columns a picture takes; it takes at most half as many rows. |
+
+`cs -config set` and `/cs` refuse a value that is not a whole number from 8
+to 180, naming the setting. A value outside that range from your shell draws
+at 80 and writes one debug line naming the value.
 
 Real pixels work in kitty and Ghostty, or iTerm2 3.5 and later. Inside tmux,
 every terminal needs tmux 3.3 or later with `allow-passthrough` and

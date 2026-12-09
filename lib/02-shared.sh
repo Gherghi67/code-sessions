@@ -468,6 +468,23 @@ cs_handoff_dir() {  # meta_dir
     fi
 }
 
+# True when a handoff file's YAML frontmatter (line 1 "---" through the next
+# "---") carries status: unconsumed. Scoped to the frontmatter so a body that
+# quotes the contract line flush-left, as the rotate skill's own doc does,
+# cannot match. The launch path, the SessionStart hook and the Stop hook's
+# drain all ask it of the handoff the pending-handoff marker names.
+_handoff_is_unconsumed() {  # handoff_file
+    awk '
+        NR==1 {
+            if ($0 != "---") { rc=1; closed=1; exit }
+            next
+        }
+        !closed && $0 == "---" { rc = (matched ? 0 : 1); closed=1; exit }
+        !closed && $0 == "status: unconsumed" { matched=1 }
+        END { if (!closed) rc=1; exit rc }
+    ' "$1" 2>/dev/null
+}
+
 # Names a tmux window after every cs session running in its panes: "cs: a | b",
 # in pane order, each name once. Under iTerm's tmux integration the window name
 # is the tab's title, and one window holds every pane of a tab, so a single
@@ -1838,4 +1855,34 @@ cs_mail_wake_from_clause() {
 # Antigravity continues the turn with it.
 cs_mail_wake_reason() {
     printf '%s' "Unread cross-session mail (${MAIL_UNREAD:-0})$(cs_mail_wake_from_clause). Run cs -msg to read it. Reply only if the message needs an answer; never reply merely to acknowledge. A task it carries is queued only by its cs -queue accept command, run after the user agrees."
+}
+
+# The lines of one `## <title>` section of a brief, its heading left out, up
+# to the next `## ` heading: read as cs -spawn reads a brief's headings
+# (_brief_sections), so a CR, a byte-order mark on the first line and trailing
+# blanks are dropped, and a `## ` line inside a ``` or ~~~ fence is text.
+# Blank lines are dropped. Nothing when the brief has no such section. Here
+# rather than beside _brief_sections because the unattended run's guard reads
+# its brief's ## Allowed commands too.
+cs_brief_section() {  # file, title
+    LC_ALL=C awk -v want="$2" '
+        NR == 1 { sub(/^\xef\xbb\xbf/, "") }
+        { sub(/\r$/, ""); sub(/[ \t]+$/, "") }
+        /^(```|~~~)/ { fence = !fence }
+        !fence && /^## / { on = (substr($0, 4) == want); next }
+        on && $0 != "" { print }
+    ' "$1"
+}
+
+# The list items of one section of a brief (cs_brief_section), one per line:
+# each line that starts with -, * or + and a blank, without that marker and
+# without one pair of backticks around the whole item. Any other line of the
+# section is prose, not an item.
+cs_brief_items() {  # file, title
+    cs_brief_section "$1" "$2" | LC_ALL=C awk '
+        /^[-*+][ \t]+/ {
+            sub(/^[-*+][ \t]+/, "")
+            if ($0 ~ /^`[^`]*`$/) $0 = substr($0, 2, length($0) - 2)
+            if ($0 != "") print
+        }'
 }

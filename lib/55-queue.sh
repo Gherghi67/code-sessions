@@ -97,7 +97,9 @@ _queue_add() {  # qdir, text
 
 # Write one task into the queue; returns 1 when the write fails, having left
 # nothing behind, and records the path of the file it wrote in _QUEUE_ADDED,
-# so a caller queueing several can take them back. A task that breaks the
+# so a caller queueing several can take them back. The path is recorded
+# before the file is moved into the queue, so an exit trap that runs as the
+# move ends finds it too (_unattended_refused_start). A task that breaks the
 # queue's rules (empty, more than one line) is refused with an error.
 _queue_write_task() {  # qdir, text
     local qdir="$1" text="$2"
@@ -121,12 +123,13 @@ _queue_write_task() {  # qdir, text
     local fname
     fname="$(printf '%010d' "$(date +%s)")-$$-$(printf '%04d' "$_QUEUE_SEQ")-${RANDOM}"
     # errexit does not see a failed left operand, so the failure is returned.
+    _QUEUE_ADDED="$qdir/queue/$fname"
     if ! { printf '%s\n' "$text" > "$qdir/queue.tmp/$fname" \
             && mv "$qdir/queue.tmp/$fname" "$qdir/queue/$fname"; }; then
         rm -f "$qdir/queue.tmp/$fname"
+        _QUEUE_ADDED=""
         return 1
     fi
-    _QUEUE_ADDED="$qdir/queue/$fname"
 }
 
 # Queue a task that arrived as task-kind mail, by its message id. The user's
@@ -275,6 +278,7 @@ _queue_clear() {  # qdir
     local qdir="$1"
     rm -rf "$qdir/queue" "$qdir/queue.tmp"
     rm -f "$qdir/queue.state" "$qdir/queue.mode" "$qdir/queue.failed" "$qdir/queue.current"
+    rm -f "$qdir/rotation" "$qdir/rotation-declined"
 }
 
 # Arms the queue and records how its tasks run: in the conversation (no mode
@@ -329,7 +333,15 @@ _queue_log() {  # qdir
     jq -rn --rawfile inbox "$inbox" '
         $inbox | split("\n")[] | fromjson? // empty |
         (.ts | strflocaltime("%Y-%m-%d %H:%M")) + "  " + .event +
-        (if .task then ": " + .task
+        (if .event == "unattended_item_parked" then ": " + (.task|tostring) + " (" + (.reason|tostring) + ")"
+         elif .event == "unattended_finished" then ": " + (.outcome|tostring) + ", " + (.reason|tostring)
+         elif .event == "unattended_verified" then ": " + (.result|tostring) + " at " + (.sha|tostring)
+             + (if .round then ", round " + (.round|tostring) else "" end)
+         elif .event == "unattended_denied" or .event == "unattended_approved" then
+             ": " + (.tool|tostring) + " " + ((.command // .path // "")|tostring|tojson)
+             + (if (.agent_id // "") != "" then " in subagent " + (.agent_id|tostring) else "" end)
+             + " (" + (.rule|tostring) + ")"
+         elif .task then ": " + .task
          elif .detail then ": " + .detail
          elif .reason then ": " + .reason + " (" + (.reading|tostring) + " >= " + (.limit|tostring) + "), " + (.remaining|tostring) + " remaining"
          elif .done then ": " + (.done|tostring) + " done"

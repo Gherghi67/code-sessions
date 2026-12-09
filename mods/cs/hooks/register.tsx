@@ -1993,6 +1993,8 @@ async function noteConversation($: EngineInterface, id: string): Promise<boolean
 // a hook the turn is waiting on, and a `clock.after` callback runs once the
 // hook has returned (measured: a 0 ms timer scheduled in turn.complete ran the
 // command). A rejected run is not retried; the button stays for the person.
+// While a queue runs its tasks the /rotate is the Stop hook's to ask for, and
+// only the countdown on an armed handoff runs from here.
 async function forceRotation($: EngineInterface) {
   const force = await forceThreshold($)
   if (force === undefined) return
@@ -2013,6 +2015,12 @@ async function forceRotation($: EngineInterface) {
   }
   if (startPercent !== undefined && startPercent >= force) return
   if (context.percent === undefined || context.percent < force) return
+  // A queue that runs its tasks rotates through cs's Stop hook, between two
+  // of them: a /rotate from here would take a turn the hook counts as a
+  // task's. The hook drains only a queue that holds a task, so a state left
+  // at draining over an empty queue stops nothing here. A queue waiting on
+  // background work (code-sessions' waiting-background) still runs its tasks.
+  if ((await queueLength($)) > 0 && (await activeQueueState($)) !== undefined) return
   const cwd = await $.session.cwd()
   if (!(await sessionVetted($, cwd))) return
   const forced = `${cwd}/${FORCED}`
@@ -2322,7 +2330,7 @@ async function sessionVetted($: EngineInterface, cwd: string): Promise<boolean> 
   return refusal === undefined
 }
 
-// The hook's own rule (_handoff_is_unconsumed in hooks/session-start.sh): a
+// The hooks' own rule (_handoff_is_unconsumed in hooks/cs-shared.sh): a
 // frontmatter block opened by `---` on the first line and CLOSED by the next
 // `---`, carrying `status: unconsumed` between them. A file the closing line
 // never reaches (a truncated write) is not armed: the hook would refuse it,

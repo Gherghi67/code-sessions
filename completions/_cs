@@ -12,7 +12,7 @@ _cs() {
     _cs_sessions() {
         local -a sessions session_descs
         local s
-        sessions=(${(f)"$(cs -complete sessions 2>/dev/null)"})
+        sessions=(${(f)"$(command cs -complete sessions 2>/dev/null)"})
         sessions=(${sessions:#})
         (( ${#sessions} )) || return 1
         # Use _describe so zsh shows a menu even when one name is an
@@ -124,6 +124,7 @@ _cs() {
         '-statusline:Manage the cs status line (enable|disable|caps)'
         '-config:List, read, keep or remove cs settings'
         '-detect-theme:Detect terminal background theme'
+        '-shell-init:Print the shell function that follows cs into the session folder'
         '-doctor:Run health checks'
         '-diag:Run health checks (alias)'
         '-update:Update cs to latest version'
@@ -215,7 +216,7 @@ _cs() {
                     ;;
                 get|set|unset)
                     local -a config_keys
-                    config_keys=(${(f)"$(cs -config list --porcelain 2>/dev/null | cut -f1)"})
+                    config_keys=(${(f)"$(command cs -config list --porcelain 2>/dev/null | cut -f1)"})
                     compadd -a config_keys
                     ;;
             esac

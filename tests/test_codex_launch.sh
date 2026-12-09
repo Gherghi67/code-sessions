@@ -1781,6 +1781,48 @@ _codex_brief_seed() {
         > "$SESSIONS_ROOT/.spawn/demo.seed"
 }
 
+# A seed that starts an unattended run needs Claude: a Codex open refuses it
+# before it writes or queues anything, and puts the seed back for a Claude
+# open.
+test_codex_open_refuses_an_unattended_seed_and_keeps_it() {
+    local output status=0
+    _codex_brief_seed
+    printf '%s\nboss\n%s\n%s\n%s\n' "$CS_SPAWN_TOKEN" "$SPAWN_UNATTENDED_MARK" "$SPAWN_BRIEF_MARK" \
+        'Implement the test feature' > "$SESSIONS_ROOT/.spawn/demo.seed"
+    # A subshell, not a command substitution: bash 3.2 runs the EXIT trap
+    # of a command substitution after the launch's locals are gone, so the
+    # run's cleanup there would not see the run and put nothing back, where
+    # cs itself (a script's top level) does.
+    ( launch_codex demo "$CS_TEST_SESSION_DIR" true false ) > "$TEST_TMPDIR/open.out" 2>&1 || status=$?
+    output=$(cat "$TEST_TMPDIR/open.out")
+    assert_eq 1 "$status" "the open is refused: $output" || return 1
+    assert_output_contains "$output" "starts an unattended run, which runs only under Claude, and this open runs codex" || return 1
+    assert_output_contains "$output" "cs demo --engine claude" "it names the open that takes the run" || return 1
+    assert_file_exists "$SESSIONS_ROOT/.spawn/demo.seed" "the seed stays staged" || return 1
+    assert_not_exists "$CS_TEST_SESSION_DIR/.cs/brief.md" "no brief is written" || return 1
+    assert_not_exists "$CS_TEST_SESSION_DIR/.cs/local/queue.state" "nothing is armed" || return 1
+    assert_not_exists "$CS_CODEX_LOG" "codex never starts"
+}
+
+# An unattended seed staged for another window is not offered to a Codex
+# open, whose yes would only be refused: it is left staged for a Claude open
+# before any preview or question, and the Codex open goes on without it.
+test_codex_open_leaves_a_foreign_unattended_seed_staged_without_asking() {
+    local output status=0
+    _codex_brief_seed
+    printf '%s\nboss\n%s\n%s\n%s\n' "fedcba9876543210fedcba9876543210" "$SPAWN_UNATTENDED_MARK" "$SPAWN_BRIEF_MARK" \
+        'Implement the test feature' > "$SESSIONS_ROOT/.spawn/demo.seed"
+    ( launch_codex demo "$CS_TEST_SESSION_DIR" true false ) > "$TEST_TMPDIR/open.out" 2>&1 || status=$?
+    output=$(cat "$TEST_TMPDIR/open.out")
+    assert_eq 0 "$status" "the open goes on: $output" || return 1
+    assert_output_contains "$output" "Spawn seed left staged: $SESSIONS_ROOT/.spawn/demo.seed starts an unattended run, which runs only under Claude; open it with cs demo --engine claude to take it" || return 1
+    assert_output_not_contains "$output" "A spawn seed is staged" "no preview" || return 1
+    assert_output_not_contains "$output" "bypassPermissions" "nothing says claude starts" || return 1
+    assert_output_not_contains "$output" "Take the seed" "nothing is asked" || return 1
+    assert_file_exists "$SESSIONS_ROOT/.spawn/demo.seed" "the seed stays staged" || return 1
+    assert_not_exists "$CS_TEST_SESSION_DIR/.cs/brief.md" "no brief is written" || return 1
+}
+
 test_codex_task_seed_arms_the_queue_and_submits_the_kickoff() {
     _codex_brief_seed
     printf '%s\nboss\nfirst task\nsecond task\n' "$CS_SPAWN_TOKEN" > "$SESSIONS_ROOT/.spawn/demo.seed"
@@ -1857,6 +1899,8 @@ test_spawn_receipt_recovers_after_an_interrupted_launcher() {
 run_test test_startup_refreshes_the_memory_index_on_fresh_and_resume
 run_test test_codex_spawn_acknowledges_a_started_brief_and_never_replays_it
 run_test test_codex_task_seed_arms_the_queue_and_submits_the_kickoff
+run_test test_codex_open_refuses_an_unattended_seed_and_keeps_it
+run_test test_codex_open_leaves_a_foreign_unattended_seed_staged_without_asking
 run_test test_failed_codex_spawn_retains_the_kickoff_until_a_turn_starts
 run_test test_a_brief_that_started_before_failure_is_not_replayed
 run_test test_ambiguous_spawn_history_stops_replay_and_keeps_the_receipt
