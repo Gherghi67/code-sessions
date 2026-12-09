@@ -15057,7 +15057,7 @@ _unattended_physical_path() {  # absolute path
 # Codex and Antigravity read their hooks from.
 _unattended_sandbox_folder_refusal() {  # item
     local folder="$1" root f r
-    local -a roots=("$SESSIONS_ROOT" "$HOOKS_DEPLOY_DIR" "$HOME/.claude"
+    local -a folder_roots=("$SESSIONS_ROOT" "$HOOKS_DEPLOY_DIR" "$HOME/.claude"
         "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CS_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cs}"
         "${CS_CODEX_SHARED_HOME:-${CODEX_HOME:-$HOME/.codex}}" "$HOME/.codex" "$HOME/.gemini")
     case "$folder" in \~/*) folder="$HOME/${folder#\~/}" ;; esac
@@ -15069,7 +15069,7 @@ _unattended_sandbox_folder_refusal() {  # item
     esac
     f=$(_unattended_physical_path "$folder") \
         || { printf 'cannot be resolved; name a folder cs can enter\n'; return 0; }
-    for root in "${roots[@]}"; do
+    for root in "${folder_roots[@]}"; do
         r=$(_unattended_physical_path "$root") || r="$root"
         shopt -s nocasematch
         if [[ "$f/" == "$r/" ]]; then
